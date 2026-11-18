@@ -1,0 +1,7 @@
+# Planned Greedy baseline. The config loader is a later milestone.
+strategy=Greedy
+fastest_progress=0.40
+mean_progress=0.15
+material=0.10
+win_chance=0.35
+turn=0.00

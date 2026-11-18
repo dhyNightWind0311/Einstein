@@ -1,0 +1,28 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "CMake: Configure Debug",
+            "type": "process",
+            "command": "/usr/bin/cmake",
+            "args": [
+                "-S", "${workspaceFolder}",
+                "-B", "${workspaceFolder}/build/debug",
+                "-G", "Ninja",
+                "-DCMAKE_BUILD_TYPE=Debug",
+                "-DEINSTEIN_BUILD_TRAINING=ON",
+                "-DEINSTEIN_BUILD_BOTZONE=ON"
+            ],
+            "problemMatcher": []
+        },
+        {
+            "label": "CMake: Build Debug",
+            "type": "process",
+            "command": "/usr/bin/cmake",
+            "args": ["--build", "${workspaceFolder}/build/debug", "--parallel", "2"],
+            "dependsOn": "CMake: Configure Debug",
+            "group": {"kind": "build", "isDefault": true},
+            "problemMatcher": "$gcc"
+        }
+    ]
+}

@@ -1,6 +1,6 @@
 # 爱因斯坦棋开发环境
 
-在项目根目录运行以下 Bash 命令。当前阶段提供 C++17 环境检查程序，使用标准库的 `std::optional` 验证编译、链接和运行。
+在项目根目录运行以下 Bash 命令。当前提供 C++17 环境检查、初始棋盘预览和模块测试。每个文件已有的接口、下一步要实现的方法与调用方见[逐文件开发清单](outline.md#34-逐文件开发清单)。
 
 ## 课程棋规
 
@@ -24,6 +24,16 @@ sudo apt install build-essential cmake ninja-build gdb git libjsoncpp-dev
 
 在终端运行 `command -v g++` 可查看编译器位置，Ubuntu 系统安装通常返回 `/usr/bin/g++`。项目要求编译器支持 C++17，CMake 版本至少为 3.20。CTest 随 CMake 安装。
 
+## 在 VS Code（WSL）中开发
+
+在 WSL 的项目根目录运行 `code .`，确认窗口左下角显示 **WSL** 和发行版名称，资源管理器顶层能看到 `CMakeLists.txt`。工作区已配置微软 C/C++ 扩展使用 `/usr/bin/g++`、C++17 和 Debug 编译数据库。
+
+1. 按 **Ctrl+Shift+B** 执行默认的 **CMake: Build Debug**。它先用 Ninja 配置 `build/debug`，生成覆盖 CLI、测试、训练、Botzone 及课程裁判源码的 `compile_commands.json`，再编译项目。
+2. 若出现 **Configure IntelliSense**，列表显示编译数据库时选择 `build/debug/compile_commands.json`，显示编译器时选择 **GCC/G++（/usr/bin/g++）**。工作区配置名称是 **WSL GCC Debug**。
+3. 在“运行和调试”里选择 **Einstein CLI (WSL Debug)**，按 **F5** 构建并启动；要单步查看，在 `apps/cli_main.cpp` 的 `main` 内点击行号左侧设置断点。直接运行可按 **Ctrl+F5**。程序打印初始棋盘后会退出。
+
+如果构建成功后仍有红线，打开报错的 `.cpp`，按 **Ctrl+Shift+P** 执行 **C/C++: Log Diagnostics**，核对编译器和数据库路径。确认处于 WSL 窗口后可执行 **Developer: Reload Window** 重新加载配置。
+
 ## 构建与校验
 
 ```bash
@@ -31,9 +41,10 @@ cmake -S . -B build/debug -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/debug --parallel 2
 ctest --test-dir build/debug --output-on-failure --no-tests=error
 ./build/debug/env_check
+./build/debug/einstein_cli
 ```
 
-程序预期输出 `C++17 ready: 6`，CTest 应显示 `env_check` 通过。验证 Release 时使用独立构建目录。
+程序预期输出 `C++17 ready: 6`，CTest 应显示五项测试通过；CLI 会打印带坐标的 5×5 棋盘。训练与 Botzone 可选目标的命令见[构建说明](outline.md#5-cmake-构建与模块链接)。验证 Release 时使用独立构建目录。
 
 ```bash
 cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -46,11 +57,10 @@ ctest --test-dir build/release --output-on-failure --no-tests=error
 
 ## 单独运行课程裁判
 
-`judger.cpp` 引用 `jsoncpp/json.h`，Ubuntu 的开发包提供 `/usr/include/jsoncpp/json/json.h`。以下命令在构建目录建立头文件路径映射，再用空对局日志触发双方布阵请求。输出的 JSON 应包含 `command="request"` 和双方各自的六格 `region`。
+`judger.cpp` 引用 `jsoncpp/json.h`。启用 Botzone 时 CMake 会为裁判生成一个转发到系统 JsonCpp 的头文件。裁判使用单独的 `judger` 目标，输入空对局日志后应输出双方的布阵请求。
 
 ```bash
-mkdir -p build/judger-include
-ln -sfnT /usr/include/jsoncpp/json build/judger-include/jsoncpp
-g++ -std=c++17 -Wall -Wextra -Wpedantic -Ibuild/judger-include judger.cpp -ljsoncpp -o build/judger
-printf '%s\n' '{"log":[]}' | ./build/judger
+cmake -S . -B build/debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DEINSTEIN_BUILD_BOTZONE=ON
+cmake --build build/debug --target judger
+printf '%s\n' '{"log":[]}' | ./build/debug/judger
 ```

@@ -4,7 +4,7 @@
 
 **课程棋规共同依据 [rules.docx](rules.docx) 和 [einstein.pdf](einstein.pdf)（2026 年 11 月 18 日版，第 1.1 节）。** 本地对弈、AI、训练和规则测试共用下述棋规。Botzone 的坐标、消息和裁决另见 PDF 第 3 节及 [judger.cpp](judger.cpp)。本文中的架构、工具版本、训练规模、评分权重和阶段安排均为实施建议，不是课程新增要求。
 
-本文交付的是开发规划。除独立的环境检查示例外，项目代码片段、目标程序名称和命令行参数均为待实现约定，不表示游戏或训练程序已经完成，也不表示已在目标 Linux 机器上验证运行。
+当前仓库已有可编译的开发骨架。本地入口可预览合法初始棋盘，Botzone 入口可回复布阵请求，训练工具可显示帮助。第 3.4 节逐项标记现有接口及待开发方法，第 9 节给出各阶段完成条件。
 
 ## 1. 产品范围与固定棋规
 
@@ -120,7 +120,7 @@ cmake --build build --parallel 2
 
 ### 2.4 游戏项目的常用命令
 
-以下命令适用于后续按本文目录和 CMake 模板建立的项目。从包含 `CMakeLists.txt` 的项目根目录执行：
+从包含 `CMakeLists.txt` 的项目根目录执行。当前 CLI 运行后显示初始棋盘预览。
 
 ```bash
 # 日常开发：保留调试信息
@@ -163,14 +163,14 @@ cmake --build build/release --parallel 2
                     └──── 存档读写
 
 自动对局与训练入口 ─────── AI 决策 + 棋规核心
-Botzone 入口（待实现）──── 协议适配 ── AI 决策 + 棋规核心
+Botzone 入口（布阵已接通）──── 协议适配 ── AI 决策 + 棋规核心
 ```
 
 棋规核心不能依赖终端输入输出、文件格式或平台协议。AI 只接收局面和已知骰子，返回行动；真正修改本地对局的是控制模块。训练程序通过同一套规则推进模拟对局。
 
 本地的骰子由本地程序生成。Botzone 入口直接使用裁判走子请求中的 `dice`。AI 的随机探索也不能消耗真实对局的骰子随机数流。
 
-### 3.2 建议目录
+### 3.2 项目目录
 
 ```text
 einstein/
@@ -201,16 +201,20 @@ einstein/
 │   ├── arena_main.cpp           AI 对战评估入口，第二阶段
 │   └── tune_main.cpp            自动参数调优入口，第二阶段
 ├── adapters/botzone/
-│   └── README.md                裁判协议与适配边界
+│   ├── README.md                裁判协议与联调方式
+│   ├── main.cpp                 标准输入输出入口
+│   ├── protocol.h               handleRequest 流接口
+│   └── protocol.cpp             JSON 转换及阶段分派
 ├── tests/
+│   ├── env_check.cpp            C++17 工具链检查
 │   ├── rules_tests.cpp
 │   ├── controller_tests.cpp
 │   ├── storage_tests.cpp
 │   ├── ai_tests.cpp
-│   └── fixtures/                指定局面与异常存档样本
+│   └── fixtures/botzone_layout.json  红方布阵请求，后续在此补局面与坏存档
 ├── configs/
 │   ├── ai_default.txt           默认权重与搜索配置
-│   └── experiments/             训练、验证和最终评估配置
+│   └── experiments/             train.txt、validation.txt、test.txt
 ├── data/
 │   ├── games/                   自动对局记录
 │   └── metrics/                 胜率、耗时和训练结果
@@ -223,7 +227,7 @@ einstein/
 └── build/                       CMake 生成目录，不提交
 ```
 
-先建立第一版实际使用的文件，训练文件到对应阶段再添加。Botzone 适配器按第 8 节规划，开发时对照 PDF 和裁判源码。
+根目录的 `rules.docx`、`einstein.pdf` 和 `judger.cpp` 是课程原件。裁判作为独立进程用于联调。运行时按需创建 `saves/`、`data/games/` 和 `data/metrics/`，这样新检出的工作目录也能使用。
 
 建议 `.gitignore` 至少包含 `build/`、`saves/` 和自动生成的大量对局记录。默认参数、测试样本、实验配置和报告需要纳入版本管理。
 
@@ -242,6 +246,43 @@ einstein/
 | `AiConfig` | 策略、权重、预算、可选随机种子 | 默认值内置，外部参数文件可覆盖 |
 
 第一版扫描 25 个格子获取剩余棋子即可，无需维护另一份容易失去同步的位置表。存档中保存课程棋规版本标识（建议 `course_v1`），读取时校验兼容性。
+
+### 3.4 逐文件开发清单
+
+公共类型和函数声明放在 `include/einstein/`，调用方用 `#include "einstein/模块名.h"` 引入接口，实现放在对应的 `.cpp`。Botzone 私有接口随适配器放置。下表“已有”列对应当前能编译的代码，“下一步”列给出拟新增的接口及调用责任。
+
+| 文件（头文件 → 实现） | 已有 | 下一步要实现的方法、输入输出和调用方 |
+| --- | --- | --- |
+| `types.h` | `Color`、`Phase`、`Position`、`Piece`、`Move`、`Layout`、`Board`、`GameState`、`Session` | 各模块传递这些值类型；需要比较走法时给位置和行动增加值相等判断。棋盘是格子占用的唯一来源。正式存档和协议适配都转换到同一个模型。 |
+| `rules.h` → `src/core/rules.cpp` | `initializeBoard(red, blue)` 校验两组排列，成功返回棋盘，非法排列返回空值 | 实现第 4.1 节的五个走棋方法。先写 `getSelectablePieces`；让 `validateMove` 和 `generateLegalMoves` 共用选子与位移判断。`applyMove` 校验后在副本移动，记录落点原棋子，调用 `checkWinner`，返回后继状态及吃子信息或错误。控制器、搜索、模拟器均使用同一后继状态逻辑。 |
+| `dice.h` → `src/app/dice.cpp` | `rollDie(engine)` 从调用方提供的随机引擎均匀取 1～6 | 控制器保存真实对局的引擎，把一次取点操作作为可替换的回调传给 `rollIfNeeded`。控制器测试提供固定点数和调用计数；AI 使用自己的引擎。 |
+| `game_controller.h` → `src/app/game_controller.cpp` | `startNewGame(session, human, red, blue)` 成功才替换会话；红方从 `NeedRoll` 开始 | 新增 `rollIfNeeded(session, nextRoll)`、`submitHumanMove(session, move)` 和 `playAiTurn(session, config)`。检查人员/AI 身份和阶段；取得点数后进入 `NeedMove`。人员和 AI 的走法都交给 `applyMove`，成功时把后继状态写回会话。读档使用临时会话替换，恢复到原阶段。 |
+| `console_ui.h` → `src/ui/console_ui.cpp`；`apps/cli_main.cpp` | `main` 创建顺序布局的新局，再调用 `renderBoard(out, board)` 打印带坐标的棋盘 | `main` 装配会话、引擎和策略；`runConsole(in, out, …)` 管理菜单循环，`parseMove(line)` 严格解析四个 1～5 的坐标，再减一转为 `Move`。UI 调控制器取得结果，显示骰子、候选编号、吃子和胜者；EOF 正常退出。 |
+| `storage.h` → `src/io/storage.cpp` | `readSaveHeader(in)` 读取一行并核验 `EINSTEIN 1 course_v1` | 写 `saveSession(path, session)`、`loadSession(path)` 和内部 `validateSession`。头信息后依次记录人员颜色、行动方、阶段、骰子、胜者和棋盘。返回已验证的临时会话或具体错误；控制器只在成功时替换当前会话。按第 4.4 节处理截断文件与写入失败。 |
+| `evaluation.h` → `src/ai/evaluation.cpp` | `distanceToGoal(position, color)` 返回到目标角的切比雪夫距离 | 写 `extractFeatures(state, perspective)` 与 `evaluate(state, perspective, weights)`。先处理终局，再计算第 6.2 节的五项特征；即时胜率用规则模块枚举。评分由贪心、搜索和调参共用。 |
+| `ai.h` → `src/ai/ai.cpp` | `chooseRandomMove(legalMoves, engine)` 能从非空走法表均匀取一个行动 | 定义 `SearchBudget`、`AiConfig`、搜索统计；`chooseMove(state, config, engine)` 调用走法生成器，按策略调随机选步、贪心或概率搜索。仅在状态副本中试走；返回可选行动及统计。外部参数由 `loadAiConfig` 校验，缺失或非法时可回退内置值。 |
+| `simulation.h` → `src/training/simulation.cpp` | `sampleLayout(layoutEngine)` 生成合法排列 | `playGame(scenario, redAI, blueAI)` 根据场景初始化，用模拟器私有的骰子逐步调用 `chooseMove`、`applyMove`，输出胜者、走子记录和资源统计。`runPairedMatches` 在相同布局和骰序列上交换策略执色，汇总两盘指标。 |
+| `apps/arena_main.cpp`、`apps/tune_main.cpp` | 两个入口均提供 `--help` | Arena 的 `main` 解析第 7.5 节参数，读取配置、调用 `runPairedMatches`、导出 CSV。Tune 的 `main` 生成候选权重，分别在训练和验证场景上调用同一个模拟库，并把入选配置写入独立文件。工具之间通过库函数共享逻辑。 |
+| `adapters/botzone/main.cpp`、`protocol.h`、`protocol.cpp` | `main` 将三个标准流交给 `handleRequest`，后者解析一行布局请求并返回顺序排列 | 在 `protocol.cpp` 完善布局字段校验，增加 `decodeMoveRequest` 和 `encodeMove`；将完整棋盘、`color`、`dice` 转成 `NeedMove` 状态，交给 `chooseMove`，再把行动转回行列。协议错误走诊断流，标准输出留给 JSON。按第 8 节使用独立裁判验证。 |
+
+### 3.5 调用顺序与状态所有权
+
+- **新局。** `cli_main → startNewGame → initializeBoard`。控制器取得合法棋盘后拥有活动会话，UI 从只读棋盘绘制，人员选蓝时仍由红方 AI 先行。
+- **人员走棋（待实现）。** `runConsole → rollIfNeeded → rollDie`；显示候选后走 `parseMove → submitHumanMove → applyMove → validateMove / checkWinner`。失败时返回错误给 UI，仍等待同一方使用原骰子重试。合法非终局后继由规则层切换行动方、清空骰子；控制器直接接收结果，避免切换两次。
+- **AI 和训练（待实现）。** 本地由 `playAiTurn`、训练由 `playGame`、Botzone 由 `handleRequest` 准备带点数的状态，三者均调用 `chooseMove`。它先向 `generateLegalMoves` 取得候选；随机策略调用 `chooseRandomMove`，贪心和搜索在副本上试走并调用 `evaluate`。本地和模拟器提交真实走法；Bot 输出一行坐标，由裁判推进平台棋盘。
+- **保存与继续（待实现）。** 菜单发出保存或读取操作，控制器调用存档层。恢复 `NeedMove` 直接显示原骰子及可选子；恢复 `NeedRoll` 才开始新一次取点，`Finished` 展示结果。返回菜单和继续只改变 UI 显示状态。
+
+### 3.6 测试、配置与记录文件
+
+| 路径 | 当前用途及后续写入内容 |
+| --- | --- |
+| `tests/env_check.cpp`、`tests/rules_tests.cpp` | 前者单独检查 C++17 标准库；后者逐格核对初始布局并拒绝非法排列。接着加入同号与上下候选、边界、自吃、角点胜和清子胜局面。 |
+| `tests/controller_tests.cpp`、`tests/storage_tests.cpp` | 前者检查新局身份、阶段、失败保留旧会话和骰值范围，后续统计非法重试的掷骰次数。后者校验存档头及读流位置，后续用临时目录执行保存→恢复和坏档保留原局测试。 |
+| `tests/ai_tests.cpp`、`tests/fixtures/` | 当前测试目标角距离和空/单走法输入。后续用指定局面检查 AI 总选合法步、立即获胜和超预算备用步。现有 `botzone_layout.json` 可直接喂给 Bot；补充第 8 节的走子样例和异常存档。 |
+| `configs/ai_default.txt`、`configs/experiments/{train,validation,test}.txt` | 默认参数是手工起点；每份场景文件先给出一行布局、骰子、策略种子。后续由 Arena/Tune 读取，扩展为互不重叠的三套场景。当前示例数量只用于打通流程。 |
+| `saves/`、`data/games/`、`data/metrics/` | 存档层写可恢复会话；模拟器写逐步记录；Arena/Tune 写聚合指标。它们是运行时输出目录，启动写入前创建。 |
+| `docs/{rules,architecture,test_cases,report}.md` | 分别维护规则依据、实际模块设计、可复现验收记录和课程报告。报告随实现补充算法、实测结果、分工和 AI 工具使用情况。 |
+| `adapters/botzone/README.md`、根目录 `README.md` | 前者记录协议联调入口；后者维护从干净环境构建、本地运行与裁判编译命令。 |
 
 ## 4. 棋规、状态机与实现要素
 
@@ -294,89 +335,29 @@ NeedMove → 合法移动 → 立即判断胜负
 
 课程要求恢复当前骰子，不要求恢复未来骰子序列。若扩展支持完全复现未来随机过程，应另行序列化完整随机引擎状态，不能仅保存一个最初种子就宣称实现了中途续接。
 
-## 5. CMake 项目模板
+## 5. CMake 构建与模块链接
 
-以下模板对应上述目录。第一版需要先创建被默认目标引用的源文件；每个测试 `.cpp` 都是独立程序，有自己的 `main()`，成功返回 0、失败返回非零。不要仅依靠会在 Release 下被禁用的 `assert` 判定测试结果。
+可执行构建定义在根目录 [CMakeLists.txt](CMakeLists.txt)。新增实现文件要加入所属目标，调用方包含公共头文件并链接库。编译选项由 `einstein_options` 统一传递。
 
-训练目标默认关闭。Botzone 的两个源文件当前不创建，开关默认关闭；适配器完成后再启用。`include(CTest)` 提供 `BUILD_TESTING` 选项，`add_test` 注册测试程序。[CTest 模块](https://cmake.org/cmake/help/v3.20/module/CTest.html)、[add_test 文档](https://cmake.org/cmake/help/v3.20/command/add_test.html)
+| 目标 | 链接依赖 | 可验证的入口 |
+| --- | --- | --- |
+| `einstein_core`、`einstein_ai` | core 提供公共头文件；AI 链接 core | 规则测试与 AI 测试 |
+| `einstein_app`、`einstein_cli` | app 链接 core 和 AI；CLI 通过 app 使用新局控制与规则 | `./build/debug/einstein_cli` 显示顺序布阵 |
+| `env_check`、四个模块测试程序 | CTest 注册环境、规则、控制、存档、AI 五项测试 | 按第 2.4 节构建并运行 CTest |
+| `einstein_sim`、`einstein_arena`、`einstein_tune` | 模拟库链接 AI，两个入口链接模拟库 | 打开 `EINSTEIN_BUILD_TRAINING` 后分别运行两个入口的 `--help` |
+| `einstein_botzone` | 单独链接 AI 和 `JsonCpp::JsonCpp` | 打开 `EINSTEIN_BUILD_BOTZONE` 后输入布局样例 |
 
-```cmake
-cmake_minimum_required(VERSION 3.20)
-project(EinsteinChess VERSION 0.1.0 LANGUAGES CXX)
+两个可选开关默认关闭。可在独立目录一次检查全部目标：
 
-set(CMAKE_CXX_EXTENSIONS OFF)
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-
-option(EINSTEIN_BUILD_TRAINING "Build arena and tuning tools" OFF)
-option(EINSTEIN_BUILD_BOTZONE "Build the future Botzone adapter" OFF)
-
-add_library(einstein_options INTERFACE)
-target_compile_features(einstein_options INTERFACE cxx_std_17)
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(einstein_options INTERFACE
-        -Wall -Wextra -Wpedantic
-    )
-endif()
-
-add_library(einstein_core src/core/rules.cpp)
-target_include_directories(einstein_core PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-)
-target_link_libraries(einstein_core PUBLIC einstein_options)
-
-add_library(einstein_ai
-    src/ai/ai.cpp
-    src/ai/evaluation.cpp
-)
-target_link_libraries(einstein_ai PUBLIC einstein_core)
-
-add_library(einstein_app
-    src/app/game_controller.cpp
-    src/app/dice.cpp
-    src/io/storage.cpp
-)
-target_link_libraries(einstein_app PUBLIC einstein_core einstein_ai)
-
-add_executable(einstein_cli
-    apps/cli_main.cpp
-    src/ui/console_ui.cpp
-)
-target_link_libraries(einstein_cli PRIVATE einstein_app)
-
-include(CTest)
-if(BUILD_TESTING)
-    foreach(test_name IN ITEMS rules controller storage ai)
-        add_executable(${test_name}_tests tests/${test_name}_tests.cpp)
-        target_link_libraries(${test_name}_tests PRIVATE einstein_app)
-        add_test(NAME ${test_name} COMMAND ${test_name}_tests)
-    endforeach()
-endif()
-
-if(EINSTEIN_BUILD_TRAINING)
-    add_library(einstein_sim src/training/simulation.cpp)
-    target_link_libraries(einstein_sim PUBLIC einstein_ai)
-
-    add_executable(einstein_arena apps/arena_main.cpp)
-    target_link_libraries(einstein_arena PRIVATE einstein_sim)
-
-    add_executable(einstein_tune apps/tune_main.cpp)
-    target_link_libraries(einstein_tune PRIVATE einstein_sim)
-endif()
-
-if(EINSTEIN_BUILD_BOTZONE)
-    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/adapters/botzone/main.cpp"
-       OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/adapters/botzone/protocol.cpp")
-        message(FATAL_ERROR "Botzone protocol adapter is not implemented yet")
-    endif()
-    add_executable(einstein_botzone
-        adapters/botzone/main.cpp
-        adapters/botzone/protocol.cpp
-    )
-    target_link_libraries(einstein_botzone PRIVATE einstein_ai)
-endif()
+```bash
+cmake -S . -B build/all -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DEINSTEIN_BUILD_TRAINING=ON -DEINSTEIN_BUILD_BOTZONE=ON
+cmake --build build/all --parallel 2
+ctest --test-dir build/all --output-on-failure --no-tests=error
+./build/all/einstein_botzone < tests/fixtures/botzone_layout.json
+./build/all/einstein_arena --help
+./build/all/einstein_tune --help
 ```
-
-AI 尚未完成时，可先用返回首个合法行动的临时实现打通流程；随机合法策略完成后替换它。不得将临时策略描述为已训练 AI。
 
 ## 6. AI 算法路线
 
@@ -529,11 +510,37 @@ Botzone 适配器通过标准输入读取一行 JSON 请求，通过标准输出
 
 本地非法输入允许在同一骰子下重试。裁判对单方非法布局、无法解析的走子响应或非法走子判负；双方布局均非法时双方均负。
 
-### 8.2 适配器验收与平台限制
+### 8.2 开发顺序
 
-实现时验证六格布阵顺序、排列编号、非对角线起点的坐标往返、裁判骰子和响应格式。走子请求已含完整棋盘，适配器可直接建立本回合决策状态。协议入口独立于本地菜单、存档和骰子生成器。
+1. **接通布阵。** 在 `adapters/botzone/main.cpp` 读取一行请求，按 `phase` 分派，向标准输出写一行紧凑 JSON。将 JSON 解析、校验和序列化放进 `protocol.cpp`。第一版可固定回答 `{"layout":[1,2,3,4,5,6]}`，第一个数字对应请求中的 `region[0]`。红蓝双方都按收到的顺序放子。这一响应与 `{"code":0}` 等价。
+2. **把走子请求转换为局面。** 从 `board[r][c]` 读取 5×5 个整数，按符号还原阵营、按绝对值还原编号，内部位置取 `Position{x=c, y=r}`。用请求的 `color` 和 `dice` 建立 `NeedMove` 状态。`red_code`、`blue_code` 是双方的初始布局编号，`opp_code` 是对手的编号。`lastx0,lasty0,lastx1,lasty1` 描述对手上一步，红方第一步收到的四个值均为 `-1`。当前棋盘已包含上一步的结果，可直接用于决策。
+3. **接入合法走法，再接 AI。** 第一版调用 `generateLegalMoves`，选取一个合法行动，按 `x0=from.y, y0=from.x, x1=to.y, y1=to.x` 输出。裁判接受走子后，再接入共用的 `chooseMove`。搜索耗尽预算时，返回本回合事先保留的合法行动。菜单、棋盘显示和调试文字均留在协议输出之外。
+4. **独立构建参赛程序。** 使用第 5 节的 `einstein_botzone` 目标。JsonCpp 在 Botzone 开关内查找并链接。日常构建默认关闭此目标；开发适配器时启用 `-DEINSTEIN_BUILD_BOTZONE=ON`。提交前按平台公告核对允许的库、编译环境、时限和打包方式。
 
-构建规划保留 `EINSTEIN_BUILD_BOTZONE=OFF`，待适配器实现并通过裁判样例后启用。编译环境、资源限制、比赛盘数、上传方式与参赛期限按平台及课程通知核对。
+### 8.3 可复现的首步样例
+
+双方都按 `region` 顺序放置 1～6，固定首回合骰子为 2。联调时给红方 Bot 输入下面一行。这是按 PDF 第 3 节构造的测试局面。
+
+```json
+{"phase":"move","color":0,"dice":2,"board":[[1,2,3,0,0],[4,5,0,0,0],[6,0,0,0,-6],[0,0,0,-5,-4],[0,0,-3,-2,-1]],"red_code":0,"blue_code":0,"opp_code":0,"lastx0":-1,"lasty0":-1,"lastx1":-1,"lasty1":-1}
+```
+
+其中一种合法响应如下。红 2 从第 0 行第 1 列移到第 1 行第 2 列。验收时允许 AI 选择红 2 的其他合法走法。
+
+```json
+{"x0":0,"y0":1,"x1":1,"y1":2}
+```
+
+### 8.4 本地裁判联调与验收
+
+联调程序用 `{"log":[]}` 启动课程裁判，从返回的 `content["0"]`、`content["1"]` 取出请求，分别交给两个 Bot。将裁判输出包装为 `{"output":…}` 追加到日志，再把双方布局响应合并成同一个玩家日志帧。之后每轮取出行动方的请求，将该 Bot 的响应写入对应玩家的 `response` 字段，并把更新后的日志交回裁判。收到 `command="finish"` 时记录结果。保存裁判实际下发的骰子，便于重放失败回合。裁判构建命令见 [README](README.md#单独运行课程裁判)。
+
+| 验收用例 | 通过条件 |
+| --- | --- |
+| 双方分别使用排列和编号布阵 | `code=0` 与升序排列得到相同棋盘，`code=719` 对应降序排列。重复编号或越界编号触发布局判负，双方布局均非法时 `display.winner=2` |
+| 固定骰子覆盖红蓝双方 | 首步样例只移动红 2；蓝方样例朝左、上或左上移动。缺同号且骰子为 4、存活编号为 1、3、6 时，只能移动 3 或 6 |
+| 单行响应与错误裁决 | 响应可单独解析成一个 JSON 对象。给裁判注入格式错误的走子响应或越界走法时，裁判判行动方负 |
+| 两个 Bot 完成一盘 | 从同时布阵走到角点胜或清子胜，过程中无非法响应；终局记录胜者并停止请求。平台实战时另保存有效对局记录 |
 
 ## 9. 实现顺序与阶段完成条件
 
@@ -566,6 +573,7 @@ Botzone 适配器通过标准输入读取一行 JSON 请求，通过标准输出
 | 坏存档 | 缺失、截断、重复编号、错误阶段、未知版本 | 提示错误，不覆盖原对局 |
 | AI | 多种局面和点数；立即可胜；预算耗尽 | 输出始终合法，优先处理立即胜利，预算不足可返回合法备用行动 |
 | 训练 | 同配置复现；检查最终测试场景不参与调参 | 记录可核对，无场景泄漏 |
+| Botzone | 第 8 节的布阵、首步、非法响应和整盘联调 | 两个阶段的输出均能被课程裁判解析，合法对局走到终局 |
 | 构建 | 新目录配置、Debug 与 Release 测试 | 不依赖开发者机器上的临时文件 |
 
 边界测试使用固定骰子替身，避免靠运气触发情形。再进行批量完整自动对局，检查每步行动来自合法集合、棋子数不会增加、游戏结束后没有额外行动。若触发防御性步数上限，应记录为程序异常并排查，不能擅自当成课程规则中的和棋。

@@ -1,4 +1,35 @@
+# VS Code 个人设置和缓存；保留 README 使用的三份工作区配置
+/.vscode/*
+!/.vscode/c_cpp_properties.json
+!/.vscode/tasks.json
+!/.vscode/launch.json
+
+# CMake、Ninja 和编译产物
 /build/
+/cmake-build-*/
+/CMakeUserPresets.json
+/CMakeCache.txt
+/CMakeFiles/
+/cmake_install.cmake
+/compile_commands.json
+/build.ninja
+/.ninja_deps
+/.ninja_log
+/CTestTestfile.cmake
+/Testing/
+/a.out
+*.o
+
+# 本地存档、对局记录和训练输出
 /saves/
 /data/games/
 /data/metrics/
+/configs/ai_candidate.txt
+
+# 编辑器临时文件、Office 锁文件和系统元数据
+*.swp
+*~
+~$*.docx
+.~lock.*#
+.DS_Store
+Thumbs.db
