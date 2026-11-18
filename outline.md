@@ -4,7 +4,7 @@
 
 **课程棋规共同依据 [rules.docx](rules.docx) 和 [einstein.pdf](einstein.pdf)（2026 年 11 月 18 日版，第 1.1 节）。** 本地对弈、AI、训练和规则测试共用下述棋规。Botzone 的坐标、消息和裁决另见 PDF 第 3 节及 [judger.cpp](judger.cpp)。本文中的架构、工具版本、训练规模、评分权重和阶段安排均为实施建议，不是课程新增要求。
 
-当前仓库已有可编译的开发骨架。本地入口可预览合法初始棋盘，Botzone 入口可回复布阵请求，训练工具可显示帮助。第 3.4 节逐项标记现有接口及待开发方法，第 9 节给出各阶段完成条件。
+当前仓库已有可编译的开发骨架。本地入口已接通选色、顺序布阵、首回合掷骰和人员或 AI 选子，Botzone 入口可回复布阵请求，训练工具可显示帮助。第 3.4 节逐项标记现有接口及待开发方法，第 9 节给出各阶段完成条件。
 
 ## 1. 产品范围与固定棋规
 
@@ -120,7 +120,7 @@ cmake --build build --parallel 2
 
 ### 2.4 游戏项目的常用命令
 
-从包含 `CMakeLists.txt` 的项目根目录执行。当前 CLI 运行后显示初始棋盘预览。
+从包含 `CMakeLists.txt` 的项目根目录执行。当前 CLI 先选色，再显示初始棋盘、行动方、点数和候选编号，完成首回合选子后退出。
 
 ```bash
 # 日常开发：保留调试信息
@@ -254,10 +254,10 @@ einstein/
 | 文件（头文件 → 实现） | 已有 | 下一步要实现的方法、输入输出和调用方 |
 | --- | --- | --- |
 | `types.h` | `Color`、`Phase`、`Position`、`Piece`、`Move`、`Layout`、`Board`、`GameState`、`Session` | 各模块传递这些值类型；需要比较走法时给位置和行动增加值相等判断。棋盘是格子占用的唯一来源。正式存档和协议适配都转换到同一个模型。 |
-| `rules.h` → `src/core/rules.cpp` | `initializeBoard(red, blue)` 校验两组排列，成功返回棋盘，非法排列返回空值 | 实现第 4.1 节的五个走棋方法。先写 `getSelectablePieces`；让 `validateMove` 和 `generateLegalMoves` 共用选子与位移判断。`applyMove` 校验后在副本移动，记录落点原棋子，调用 `checkWinner`，返回后继状态及吃子信息或错误。控制器、搜索、模拟器均使用同一后继状态逻辑。 |
-| `dice.h` → `src/app/dice.cpp` | `rollDie(engine)` 从调用方提供的随机引擎均匀取 1～6 | 控制器保存真实对局的引擎，把一次取点操作作为可替换的回调传给 `rollIfNeeded`。控制器测试提供固定点数和调用计数；AI 使用自己的引擎。 |
-| `game_controller.h` → `src/app/game_controller.cpp` | `startNewGame(session, human, red, blue)` 成功才替换会话；红方从 `NeedRoll` 开始 | 新增 `rollIfNeeded(session, nextRoll)`、`submitHumanMove(session, move)` 和 `playAiTurn(session, config)`。检查人员/AI 身份和阶段；取得点数后进入 `NeedMove`。人员和 AI 的走法都交给 `applyMove`，成功时把后继状态写回会话。读档使用临时会话替换，恢复到原阶段。 |
-| `console_ui.h` → `src/ui/console_ui.cpp`；`apps/cli_main.cpp` | `main` 创建顺序布局的新局，再调用 `renderBoard(out, board)` 打印带坐标的棋盘 | `main` 装配会话、引擎和策略；`runConsole(in, out, …)` 管理菜单循环，`parseMove(line)` 严格解析四个 1～5 的坐标，再减一转为 `Move`。UI 调控制器取得结果，显示骰子、候选编号、吃子和胜者；EOF 正常退出。 |
+| `rules.h` → `src/core/rules.cpp` | `initializeBoard(red, blue)` 校验两组排列，成功返回棋盘，非法排列返回空值。`getSelectablePieces(board, color, dice)` 返回本方同号或上下两侧最近的候选编号 | 让 `validateMove` 和 `generateLegalMoves` 共用选子与位移判断。`applyMove` 校验后在副本移动，记录落点原棋子，调用 `checkWinner`，返回后继状态及吃子信息或错误。控制器、搜索、模拟器均使用同一后继状态逻辑。 |
+| `dice.h` → `src/app/dice.cpp` | `int rollDice(std::mt19937& engine)` 从调用方提供的引擎均匀取 1～6；当前引擎由 CLI 创建，控制器通过回调取点 | 接入回合循环时复用对局引擎，策略随机性使用独立引擎。 |
+| `game_controller.h` → `src/app/game_controller.cpp` | `startNewGame(session, human, red, blue)` 成功才替换会话；红方从 `NeedRoll` 开始。`rollIfNeeded(session, nextRoll)` 保存有效点数并进入 `NeedMove`，重复调用返回原点数 | 新增 `submitHumanMove(session, move)` 和 `playAiTurn(session, config)`。检查人员/AI 身份和阶段；取得点数后进入 `NeedMove`。人员和 AI 的走法都交给 `applyMove`，成功时把后继状态写回会话。读档使用临时会话替换，恢复到原阶段。 |
+| `console_ui.h` → `src/ui/console_ui.cpp`；`apps/cli_main.cpp` | `promptHumanColor` 读取阵营；`renderBoard`、`showTurn` 显示棋盘与行动方。CLI 显示点数和候选，人员用 `promptPieceNumber` 选编号，AI 取首个候选 | `main` 装配会话、引擎和策略；`runConsole(in, out, …)` 管理菜单循环，`parseMove(line)` 严格解析四个 1～5 的坐标，再减一转为 `Move`。UI 调控制器取得结果，显示骰子、候选编号、吃子和胜者；EOF 正常退出。 |
 | `storage.h` → `src/io/storage.cpp` | `readSaveHeader(in)` 读取一行并核验 `EINSTEIN 1 course_v1` | 写 `saveSession(path, session)`、`loadSession(path)` 和内部 `validateSession`。头信息后依次记录人员颜色、行动方、阶段、骰子、胜者和棋盘。返回已验证的临时会话或具体错误；控制器只在成功时替换当前会话。按第 4.4 节处理截断文件与写入失败。 |
 | `evaluation.h` → `src/ai/evaluation.cpp` | `distanceToGoal(position, color)` 返回到目标角的切比雪夫距离 | 写 `extractFeatures(state, perspective)` 与 `evaluate(state, perspective, weights)`。先处理终局，再计算第 6.2 节的五项特征；即时胜率用规则模块枚举。评分由贪心、搜索和调参共用。 |
 | `ai.h` → `src/ai/ai.cpp` | `chooseRandomMove(legalMoves, engine)` 能从非空走法表均匀取一个行动 | 定义 `SearchBudget`、`AiConfig`、搜索统计；`chooseMove(state, config, engine)` 调用走法生成器，按策略调随机选步、贪心或概率搜索。仅在状态副本中试走；返回可选行动及统计。外部参数由 `loadAiConfig` 校验，缺失或非法时可回退内置值。 |
@@ -268,7 +268,8 @@ einstein/
 ### 3.5 调用顺序与状态所有权
 
 - **新局。** `cli_main → startNewGame → initializeBoard`。控制器取得合法棋盘后拥有活动会话，UI 从只读棋盘绘制，人员选蓝时仍由红方 AI 先行。
-- **人员走棋（待实现）。** `runConsole → rollIfNeeded → rollDie`；显示候选后走 `parseMove → submitHumanMove → applyMove → validateMove / checkWinner`。失败时返回错误给 UI，仍等待同一方使用原骰子重试。合法非终局后继由规则层切换行动方、清空骰子；控制器直接接收结果，避免切换两次。
+- **掷骰与选子（已接通首回合）。** `cli_main → rollIfNeeded → nextRoll → rollDice`。CLI 把棋盘、行动方与已掷点数传给 `getSelectablePieces`。人员输入无效编号时，`promptPieceNumber` 复用同一候选列表，AI 从同一规则产生的列表取首项。
+- **人员移动（待实现）。** 显示候选后走 `parseMove → submitHumanMove → applyMove → validateMove / checkWinner`。失败时返回错误给 UI，仍等待同一方使用原骰子重试。合法非终局后继由规则层切换行动方、清空骰子；控制器直接接收结果，避免切换两次。
 - **AI 和训练（待实现）。** 本地由 `playAiTurn`、训练由 `playGame`、Botzone 由 `handleRequest` 准备带点数的状态，三者均调用 `chooseMove`。它先向 `generateLegalMoves` 取得候选；随机策略调用 `chooseRandomMove`，贪心和搜索在副本上试走并调用 `evaluate`。本地和模拟器提交真实走法；Bot 输出一行坐标，由裁判推进平台棋盘。
 - **保存与继续（待实现）。** 菜单发出保存或读取操作，控制器调用存档层。恢复 `NeedMove` 直接显示原骰子及可选子；恢复 `NeedRoll` 才开始新一次取点，`Finished` 展示结果。返回菜单和继续只改变 UI 显示状态。
 
@@ -276,8 +277,8 @@ einstein/
 
 | 路径 | 当前用途及后续写入内容 |
 | --- | --- |
-| `tests/env_check.cpp`、`tests/rules_tests.cpp` | 前者单独检查 C++17 标准库；后者逐格核对初始布局并拒绝非法排列。接着加入同号与上下候选、边界、自吃、角点胜和清子胜局面。 |
-| `tests/controller_tests.cpp`、`tests/storage_tests.cpp` | 前者检查新局身份、阶段、失败保留旧会话和骰值范围，后续统计非法重试的掷骰次数。后者校验存档头及读流位置，后续用临时目录执行保存→恢复和坏档保留原局测试。 |
+| `tests/env_check.cpp`、`tests/rules_tests.cpp` | 前者单独检查 C++17 标准库；后者逐格核对初始布局、非法排列、同号、两侧与单侧候选、空阵营及非法骰值。接着加入边界移动、自吃、角点胜和清子胜局面。 |
+| `tests/controller_tests.cpp`、`tests/storage_tests.cpp` | 前者检查新局身份与阶段、失败保留旧会话和骰值范围，并通过回调计数验证同回合只掷一次、空会话及终局不掷骰。后者校验存档头及读流位置，后续用临时目录执行保存→恢复和坏档保留原局测试。 |
 | `tests/ai_tests.cpp`、`tests/fixtures/` | 当前测试目标角距离和空/单走法输入。后续用指定局面检查 AI 总选合法步、立即获胜和超预算备用步。现有 `botzone_layout.json` 可直接喂给 Bot；补充第 8 节的走子样例和异常存档。 |
 | `configs/ai_default.txt`、`configs/experiments/{train,validation,test}.txt` | 默认参数是手工起点；每份场景文件先给出一行布局、骰子、策略种子。后续由 Arena/Tune 读取，扩展为互不重叠的三套场景。当前示例数量只用于打通流程。 |
 | `saves/`、`data/games/`、`data/metrics/` | 存档层写可恢复会话；模拟器写逐步记录；Arena/Tune 写聚合指标。它们是运行时输出目录，启动写入前创建。 |
@@ -315,7 +316,7 @@ NeedMove → 合法移动 → 立即判断胜负
 
 阶段约束：`NeedRoll` 没有已掷骰子；`NeedMove` 的骰子为 1～6；`Finished` 有胜者，不接受后续行动。终局骰子可清空，最后一步信息单独保留在记录中。
 
-控制模块提供 `rollIfNeeded()`。它只在 `NeedRoll` 状态生成点数；其他情况直接返回。读取存档后按恢复的阶段继续，不能无条件调用掷骰操作。
+控制模块提供 `rollIfNeeded(Session&, const std::function<int()>& nextRoll)`，返回 `std::optional<int>`。在 `NeedRoll` 时调用回调一次，点数有效才更新会话；在 `NeedMove` 时返回已保存的点数。空会话、终局或回调给出非法值时返回空值。读取存档后按恢复的阶段继续，不能无条件调用掷骰操作。
 
 ### 4.3 终端交互
 
@@ -558,6 +559,14 @@ Botzone 适配器通过标准输入读取一行 JSON 请求，通过标准输出
 第 7 阶段可在棋规核心完成后与后期本地工作穿插进行。核心功能未完成时，不让 GUI、复盘或复杂训练占用主要开发时间。报告从第 1 阶段开始记录设计理由和测试结果，避免最后凭记忆补写。
 
 ## 10. 测试与验收清单
+
+**当前核对范围（截至首回合选子）。** Word 第一部分第 2～4 项与 PDF 第 1.1 节中的棋盘、坐标、双角三角布阵、阵营、红方先手、六面骰和编号选择已在当前实现中核对。选子错误后重试沿用同一骰子。完整作业还有以下验收缺口：
+
+- PDF 第 2.1 节要求能够选择布阵编号。底层接受合法排列，本地入口固定传入两份 `orderedLayout`；需把人员输入的排列和计算机选定的排列接入新局。训练模块中的随机排列目前仅是独立函数。
+- Word 第一部分第 1、5～8 项要求菜单、起终点输入、移动与吃子、AI 选目标格、胜负、回合切换和可恢复的存档。目前选编号后程序结束。存档头解析和 AI 基础函数已具备；暂停、返回菜单、读档后的骰子保持仍需端到端验证。
+- PDF 第 3 节的合法布局响应已由课程裁判接收。适配器目前只按 `phase` 分派，规划中的 `color`、`region` 字段校验和走子响应尚待实现。
+
+下表列出整个项目的验收目标。
 
 | 分类 | 必测场景 | 预期结果 |
 | --- | --- | --- |

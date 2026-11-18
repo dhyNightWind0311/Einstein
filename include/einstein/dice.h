@@ -4,6 +4,6 @@
 
 namespace einstein {
 
-int rollDie(std::mt19937& engine);
+int rollDice(std::mt19937& engine);
 
 }  // namespace einstein

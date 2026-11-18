@@ -2,8 +2,12 @@
 
 #include "einstein/types.h"
 
+#include <functional>
+
 namespace einstein {
 
 bool startNewGame(Session& session, Color human, const Layout& red, const Layout& blue);
+
+std::optional<int> rollIfNeeded(Session& session, const std::function<int()>& nextRoll);
 
 }  // namespace einstein

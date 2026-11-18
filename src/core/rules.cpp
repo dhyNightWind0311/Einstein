@@ -22,4 +22,25 @@ std::optional<Board> initializeBoard(const Layout& red, const Layout& blue) {
     return board;
 }
 
+std::vector<int> getSelectablePieces(const Board& board, Color color, int dice) {
+    if (dice < 1 || dice > 6) return {};
+    int lower = 0;
+    int upper = 7;
+
+    for (const auto& row : board) {
+        for (const auto& cell : row) {
+            if (!cell || cell->color != color) continue;
+            const int number = cell->number;
+            if (number == dice) return {number};
+            if (number < dice && number > lower) lower = number;
+            if (number > dice && number < upper) upper = number;
+        }
+    }
+
+    std::vector<int> candidates;
+    if (lower > 0) candidates.push_back(lower);
+    if (upper < 7) candidates.push_back(upper);
+    return candidates;
+}
+
 }  // namespace einstein
