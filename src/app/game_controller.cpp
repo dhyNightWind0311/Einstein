@@ -25,4 +25,19 @@ std::optional<int> rollIfNeeded(Session& session, const std::function<int()>& ne
     return value;
 }
 
+MoveResult submitHumanMove(Session& session, const Move& move) {
+    if (!session.game) {
+        return std::string("No game in progress.");
+    }
+    if (session.game->turn != session.human) {
+        return std::string("It is not your turn.");
+    }
+
+    auto result = applyMove(*session.game, move);
+    if (const auto* applied = std::get_if<AppliedMove>(&result)) {
+        session.game = applied->next;
+    }
+    return result;
+}
+
 }  // namespace einstein

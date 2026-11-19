@@ -3,6 +3,9 @@
 #include <ostream>
 #include <istream>
 #include <string>
+#include <sstream>
+#include <array>
+
 
 namespace einstein {
 
@@ -76,6 +79,27 @@ std::optional<int> promptPieceNumber(std::istream& input,
         for (int number : candidates) output << ' ' << number;
         output << '\n';
     }
+}
+
+std::variant<Move, std::string> parseMove(const std::string& line) {
+    std::istringstream input(line);
+    std::array<int, 4> coords{};
+    std::string token;
+
+    for (int& coord : coords) {
+        if (!(input >> token)) {
+            return std::string("Enter four coordinates: x1 y1 x2 y2.");
+        }
+        if (token.size() != 1 || token[0] < '1' || token[0] > '5') {
+            return std::string("Each coordinate must be a digit from 1 to 5.");
+        }
+        coord = token[0] - '1';
+    }
+
+    if (input >> token) {
+        return std::string("Too many values. Enter only x1 y1 x2 y2.");
+    }
+    return Move{{coords[0], coords[1]}, {coords[2], coords[3]}};
 }
 
 }  // namespace einstein

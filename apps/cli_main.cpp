@@ -6,6 +6,7 @@
 #include <iostream>
 #include <random>
 
+
 int main() {
     using namespace einstein;
     Session session;
@@ -59,4 +60,44 @@ int main() {
     const char prefix = (game.turn == Color::Red ? 'R' : 'B');
     std::cout << (humanToMove ? "You chose " : "AI chose ")
               << prefix << selected << '\n';
+        
+    if (humanToMove) {
+        std::string line;
+        while (true) {
+            std::cout << "Enter x1 y1 x2 y2: ";
+            if (!std::getline(std::cin, line)) return 0;
+
+            const auto parsed = parseMove(line);
+            if (const auto* error = std::get_if<std::string>(&parsed)) {
+                std::cout << *error << '\n';
+                continue;
+            }
+
+            const Move move = std::get<Move>(parsed);
+            const auto& origin = session.game->board[move.from.y][move.from.x];
+            if (origin && origin->color == session.human && origin->number != selected) {
+                std::cout << "Choose the starting square of " << prefix << selected << ".\n";
+                continue;
+            }
+
+            const auto result = submitHumanMove(session, move);
+            if (const auto* error = std::get_if<std::string>(&result)) {
+                std::cout << *error << '\n';
+                continue;
+            }
+
+            const auto& applied = std::get<AppliedMove>(result);
+            if (applied.captured) {
+                const Piece piece = *applied.captured;
+                std::cout << "Captured " << (piece.color == Color::Red ? 'R' : 'B') << piece.number << '\n';
+            }
+            renderBoard(std::cout, session.game->board);
+            if (session.game->winner) {
+                std::cout << (*session.game->winner == Color::Red ? "Red" : "Blue") << " wins!\n";
+            } else {
+                showTurn(std::cout, session);
+            }
+            break;
+        }
+    }
 }

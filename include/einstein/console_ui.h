@@ -4,6 +4,8 @@
 
 #include <iosfwd>
 #include <vector>
+#include <string>
+#include <variant>
 
 namespace einstein {
 
@@ -15,5 +17,7 @@ void showTurn(std::ostream& output, Session& session);
 std::optional<int> promptPieceNumber(std::istream& input, 
                                      std::ostream& output,
                                      const std::vector<int>& candidates);
+
+std::variant<Move, std::string> parseMove(const std::string& line);
 
 }  // namespace einstein

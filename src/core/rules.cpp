@@ -43,4 +43,82 @@ std::vector<int> getSelectablePieces(const Board& board, Color color, int dice) 
     return candidates;
 }
 
+std::optional<std::string> validateMove(const GameState& game, const Move& move) {
+    const Position& from = move.from;
+    const Position& to = move.to;
+
+    if (game.phase != Phase::NeedMove) {
+        return "You cannot move in this phase.";
+    }
+    if (!game.dice || *game.dice < 1 || *game.dice > 6) {
+        return "This turn requires a dice roll from 1 to 6.";
+    }
+    if (!(0 <= from.x && from.x < boardSize) || !(0 <= from.y && from.y < boardSize) ||
+        !(0 <= to.x && to.x < boardSize) || !(0 <= to.y && to.y < boardSize)) {
+        return "The starting or destination square is outside the board.";
+    }
+    const auto& selected = game.board[from.y][from.x];
+    if (!selected) {
+        return "The starting square is empty.";
+    }
+    if (selected->color != game.turn) {
+        return "You cannot select your opponent's piece.";
+    }
+
+    const auto candidates = getSelectablePieces(game.board, game.turn, *game.dice);
+    if (std::find(candidates.begin(), candidates.end(), selected->number) == candidates.end()) {
+        return "This piece cannot move with the current dice roll.";
+    }
+
+    const int dx = to.x - from.x;
+    const int dy = to.y - from.y;
+    const int step = game.turn == Color::Red ? 1 : -1;
+    if ((dx == step && dy == 0) || (dx == 0 && dy == step) || (dx == step && dy == step)) {
+        return std::nullopt;
+    }
+    return game.turn == Color::Red
+        ? "Red must move one square right, down, or diagonally down-right."
+        : "Blue must move one square left, up, or diagonally up-left.";
+}
+
+std::optional<Color> checkWinner(const Board& board, Color mover) {
+    const int goal = (mover == Color::Red ? boardSize - 1 : 0);
+    const auto& corner = board[goal][goal];
+    if (corner && corner->color == mover) return mover;
+
+    for (const auto& row : board) {
+        for (const auto& cell : row) {
+            if (cell && cell->color != mover) {
+                return std::nullopt;
+            }
+        }
+    }
+    return mover;
+}
+
+MoveResult applyMove(const GameState& game, const Move& move) {
+    if (auto error = validateMove(game, move)) {
+        return *error;
+    }
+
+    GameState next = game;
+    auto& from = next.board[move.from.y][move.from.x];
+    auto& to = next.board[move.to.y][move.to.x];
+
+    const auto captured = to;
+    to = from;
+    from.reset();
+
+    next.winner = checkWinner(next.board, game.turn);
+    next.dice.reset();
+
+    if (next.winner) {
+        next.phase = Phase::Finished;
+    } else {
+        next.turn = (game.turn == Color::Red ? Color::Blue : Color::Red);
+        next.phase = Phase::NeedRoll;
+    }
+    return AppliedMove{next, captured};
+}
+
 }  // namespace einstein
