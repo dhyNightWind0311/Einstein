@@ -38,6 +38,7 @@ struct GameState {
 struct Session {
     std::optional<GameState> game;
     Color human = Color::Red;
+    std::optional<int> selectedPiece = std::nullopt;
 };
 
 }  // namespace einstein

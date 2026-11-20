@@ -36,6 +36,7 @@ MoveResult submitHumanMove(Session& session, const Move& move) {
     auto result = applyMove(*session.game, move);
     if (const auto* applied = std::get_if<AppliedMove>(&result)) {
         session.game = applied->next;
+        session.selectedPiece.reset();
     }
     return result;
 }

@@ -268,10 +268,10 @@ einstein/
 ### 3.5 调用顺序与状态所有权
 
 - **新局。** `cli_main → startNewGame → initializeBoard`。控制器取得合法棋盘后拥有活动会话，UI 从只读棋盘绘制，人员选蓝时仍由红方 AI 先行。
-- **掷骰与选子（已接通首回合）。** `cli_main → rollIfNeeded → nextRoll → rollDice`。CLI 把棋盘、行动方与已掷点数传给 `getSelectablePieces`。人员输入无效编号时，`promptPieceNumber` 复用同一候选列表，AI 从同一规则产生的列表取首项。
-- **人员移动（待实现）。** 显示候选后走 `parseMove → submitHumanMove → applyMove → validateMove / checkWinner`。失败时返回错误给 UI，仍等待同一方使用原骰子重试。合法非终局后继由规则层切换行动方、清空骰子；控制器直接接收结果，避免切换两次。
-- **AI 和训练（待实现）。** 本地由 `playAiTurn`、训练由 `playGame`、Botzone 由 `handleRequest` 准备带点数的状态，三者均调用 `chooseMove`。它先向 `generateLegalMoves` 取得候选；随机策略调用 `chooseRandomMove`，贪心和搜索在副本上试走并调用 `evaluate`。本地和模拟器提交真实走法；Bot 输出一行坐标，由裁判推进平台棋盘。
-- **保存与继续（待实现）。** 菜单发出保存或读取操作，控制器调用存档层。恢复 `NeedMove` 直接显示原骰子及可选子；恢复 `NeedRoll` 才开始新一次取点，`Finished` 展示结果。返回菜单和继续只改变 UI 显示状态。
+- **掷骰与选子。** `cli_main → rollIfNeeded → nextRoll → rollDice`。CLI 把棋盘、行动方与已掷点数传给 `getSelectablePieces`。人员输入无效编号时，`promptPieceNumber` 复用同一候选列表，AI 从同一规则产生的列表取首项。
+- **人员移动。** 显示候选后走 `parseMove → submitHumanMove → applyMove → validateMove / checkWinner`。失败时返回错误给 UI，仍等待同一方使用原骰子重试。合法非终局后继由规则层切换行动方、清空骰子；控制器直接接收结果，避免切换两次。
+- **AI 和训练。** 本地由 `playAiTurn`、训练由 `playGame`、Botzone 由 `handleRequest` 准备带点数的状态，三者均调用 `chooseMove`。它先向 `generateLegalMoves` 取得候选；随机策略调用 `chooseRandomMove`，贪心和搜索在副本上试走并调用 `evaluate`。本地和模拟器提交真实走法；Bot 输出一行坐标，由裁判推进平台棋盘。
+- **保存与继续。** 菜单发出保存或读取操作，控制器调用存档层。恢复 `NeedMove` 直接显示原骰子及可选子；恢复 `NeedRoll` 才开始新一次取点，`Finished` 展示结果。返回菜单和继续只改变 UI 显示状态。
 
 ### 3.6 测试、配置与记录文件
 
