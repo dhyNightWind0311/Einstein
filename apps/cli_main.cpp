@@ -11,10 +11,12 @@ int main() {
     using namespace einstein;
     Session session;
     std::mt19937 diceEngine(std::random_device{}());
+    std::mt19937 layoutEngine(std::random_device{}());
 
     return runConsole(
         std::cin, std::cout, session,
         [&diceEngine] { return rollDice(diceEngine); },
-        "saves/game.txt"
+        "saves/game.txt",
+        [&layoutEngine] { return sampleLayout(layoutEngine); }
     );
 }

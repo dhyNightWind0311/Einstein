@@ -6,10 +6,13 @@
 #include <string>
 #include <optional>
 #include <variant>
+#include <random>
+
 
 namespace einstein {
 
 inline constexpr Layout orderedLayout{1, 2, 3, 4, 5, 6};
+Layout sampleLayout(std::mt19937& layoutEngine);
 std::optional<Board> initializeBoard(const Layout& red, const Layout& blue);
 
 std::vector<int> getSelectablePieces(const Board& board, Color color, int dice);

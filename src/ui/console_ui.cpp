@@ -1,6 +1,7 @@
 #include "einstein/console_ui.h"
 #include "einstein/game_controller.h"
 #include "einstein/rules.h"
+#include "einstein/storage.h"
 
 #include <iostream>
 #include <string>
@@ -13,6 +14,40 @@
 
 
 namespace einstein {
+
+namespace {
+
+std::optional<Layout> parseLayout(const std::string& line) {
+    std::istringstream fields(line);
+    Layout layout{};
+    std::string token;
+
+    for (int& number : layout) {
+        if (!(fields >> token)) return std::nullopt;
+        if (token.size() != 1 || token[0] < '1' || token[0] > '6') {
+            return std::nullopt;
+        }
+        number = token[0] - '0';
+    }
+
+    if (fields >> token) return std::nullopt;
+    if (!std::is_permutation(layout.begin(), layout.end(),
+                             orderedLayout.begin())) {
+        return std::nullopt;
+    }
+    return layout;
+}
+
+void saveAndReport(std::ostream& output, const std::filesystem::path& path, const Session& session) {
+    if (auto error = saveSession(path, session)) {
+        output << "Save failed: " << *error << '\n';
+        return;
+    }
+    output << "Game saved to " << path << '\n';
+}
+
+} // namespace
+
 
 void renderBoard(std::ostream& output, const Board& board) {
     output << "y\\x  ";
@@ -53,34 +88,10 @@ std::optional<Color> promptHumanColor(std::istream& input, std::ostream& output)
     }
 }
 
-namespace {
-
-std::optional<Layout> parseLayout(const std::string& line) {
-    std::istringstream fields(line);
-    Layout layout{};
-    std::string token;
-
-    for (int& number : layout) {
-        if (!(fields >> token)) return std::nullopt;
-        if (token.size() != 1 || token[0] < '1' || token[0] > '6') {
-            return std::nullopt;
-        }
-        number = token[0] - '0';
-    }
-
-    if (fields >> token) return std::nullopt;
-    if (!std::is_permutation(layout.begin(), layout.end(),
-                             orderedLayout.begin())) {
-        return std::nullopt;
-    }
-    return layout;
-}
-
-} // namespace
-
 std::variant<Layout, PlayExit> promptLayout(std::istream& input,
                                             std::ostream& output,
-                                            Color color) {
+                                            Color color,
+                                            const std::function<Layout()>& nextLayout) {
     if (color == Color::Red) {
         output << "Red starting squares, in order:\n"
                << "(1,1) (2,1) (3,1) (1,2) (2,2) (1,3)\n";
@@ -91,11 +102,12 @@ std::variant<Layout, PlayExit> promptLayout(std::istream& input,
 
     std::string line;
     while (true) {
-        output << "Enter pieces 1-6 in that order, or type default / menu / quit: ";
+        output << "Enter pieces 1-6 in that order, or type default / random / menu / quit: ";
         if (!std::getline(input, line)) return PlayExit::QuitProgram;
         if (line == "quit") return PlayExit::QuitProgram;
         if (line == "menu") return PlayExit::BackToMenu;
         if (line == "default") return orderedLayout;
+        if (line == "random") return nextLayout();
 
         if (const auto layout = parseLayout(line)) {
             return *layout;
@@ -117,17 +129,24 @@ void showTurn(std::ostream& output, Session& session) {
 
 std::variant<int, PlayExit> promptPieceNumber(std::istream& input,
                                               std::ostream& output, 
-                                              const std::vector<int>& candidates) {
+                                              const std::vector<int>& candidates,
+                                              const std::function<void()>& onSave) {
     if (candidates.empty()) return PlayExit::BackToMenu;
 
     std::string line;
     while (true) {
         output << "Choose a piece number (menu / save / quit): ";
-        if (!std::getline(input, line)) return PlayExit::QuitProgram;
-        if (line == "menu") return PlayExit::BackToMenu;
-        if (line == "quit") return PlayExit::QuitProgram;
+        if (!std::getline(input, line)) {
+            return PlayExit::QuitProgram;
+        }
+        if (line == "menu") {
+            return PlayExit::BackToMenu;
+        }
+        if (line == "quit") {
+            return PlayExit::QuitProgram;
+        }
         if (line == "save") {
-            output << "Save game is not available yet.\n";
+            onSave();
             continue;
         }
 
@@ -202,6 +221,7 @@ void printHelp(std::ostream& output) {
            << "A move captures any piece on the destination square, including your own.\n"
            << "Win by reaching the opposite corner or capturing the last enemy piece.\n"
            << "At either prompt, type menu to pause or quit to exit.\n"
+           << "At setup, type random to shuffle your six pieces.\n"
            << "Choose Continue game to resume with the same roll and selected piece.\n";
 }
 
@@ -246,7 +266,9 @@ PlayExit playSession(std::istream& input,
     output << '\n';
 
     if (!session.selectedPiece) {
-        const auto choice = promptPieceNumber(input, output, candidates);
+        const auto choice = promptPieceNumber(input, output, candidates, 
+            [&] { saveAndReport(output, savePath, session); }
+        );
         if (const auto* exit = std::get_if<PlayExit>(&choice)) {
             return *exit;
         }
@@ -264,7 +286,7 @@ PlayExit playSession(std::istream& input,
         if (line == "menu") return PlayExit::BackToMenu;
         if (line == "quit") return PlayExit::QuitProgram;
         if (line == "save") {
-            output << "Save game is not available yet.\n";
+            saveAndReport(output, savePath, session);
             continue;
         }
 
@@ -308,14 +330,15 @@ PlayExit playSession(std::istream& input,
 
 int runConsole(std::istream& input, std::ostream& output, Session& session, 
                const std::function<int()>& nextRoll,
-               const std::filesystem::path& savePath) {
+               const std::filesystem::path& savePath,
+               const std::function<Layout()>& nextLayout) {
     while (const auto action = promptMainMenu(input, output)) {
         switch (*action) {
             case MenuAction::NewGame: {
                 const auto human = promptHumanColor(input, output);
                 if (!human) return 0;
 
-                const auto choice = promptLayout(input, output, *human);
+                const auto choice = promptLayout(input, output, *human, nextLayout);
                 if (const auto* exit = std::get_if<PlayExit>(&choice)) {
                     if (*exit == PlayExit::QuitProgram) return 0;
                     continue;
@@ -349,13 +372,20 @@ int runConsole(std::istream& input, std::ostream& output, Session& session,
                 if (!session.game || session.game->phase == Phase::Finished) {
                     output << "No game in progress.\n";
                 } else {
-                    output << "Save game is not available yet.\n";
+                    saveAndReport(output, savePath, session);
                 }
                 continue;
             }
-            case MenuAction::LoadGame:
-                output << "Load game is not available yet.\n";
-                continue;
+            case MenuAction::LoadGame: {
+                auto result = loadSession(savePath);
+                if (const auto* error = std::get_if<std::string>(&result)) {
+                    output << "Load failed: " << *error << '\n';
+                    continue;
+                }
+                session = std::get<Session>(result);
+                output << "Game loaded from " << savePath << '\n';
+                break;
+            }
             case MenuAction::Help:
                 printHelp(output);
                 continue;

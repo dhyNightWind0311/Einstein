@@ -23,19 +23,22 @@ void renderBoard(std::ostream& output, const Board& board);
 std::optional<Color> promptHumanColor(std::istream& input, std::ostream& output);
 std::variant<Layout, PlayExit> promptLayout(std::istream& input,
                                             std::ostream& output,
-                                            Color color);
+                                            Color color,
+                                            const std::function<Layout()>& nextLayout);
 void showTurn(std::ostream& output, Session& session);
 
 std::variant<int, PlayExit> promptPieceNumber(std::istream& input, 
                                               std::ostream& output,
-                                              const std::vector<int>& candidates);
+                                              const std::vector<int>& candidates,
+                                              const std::function<void()>& onSave);
 std::variant<Move, std::string> parseMove(const std::string& line);
 
 int runConsole(std::istream& input, 
                std::ostream& output, 
                Session& session,
                const std::function<int()>& nextRoll,
-               const std::filesystem::path& savePath);
+               const std::filesystem::path& savePath,
+               const std::function<Layout()>& nextLayout);
 
 std::optional<MenuAction> promptMainMenu(std::istream& input, std::ostream& output);
 void printHelp(std::ostream& output);

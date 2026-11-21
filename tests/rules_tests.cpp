@@ -1,10 +1,29 @@
 #include "einstein/rules.h"
 
+#include <algorithm>
 #include <iostream>
+#include <random>
 #include <vector>
 
 int main() {
     using namespace einstein;
+    std::mt19937 layoutEngine(42);
+    std::mt19937 replayEngine(42);
+    bool sawShuffledLayout = false;
+    for (int i = 0; i < 128; ++i) {
+        const Layout layout = sampleLayout(layoutEngine);
+        if (!std::is_permutation(layout.begin(), layout.end(), orderedLayout.begin()) ||
+            layout != sampleLayout(replayEngine)) {
+            std::cerr << "Expected a reproducible permutation of 1 through 6\n";
+            return 1;
+        }
+        if (layout != orderedLayout) sawShuffledLayout = true;
+    }
+    if (!sawShuffledLayout) {
+        std::cerr << "All 128 layouts were ordered\n";
+        return 1;
+    }
+
     const auto board = initializeBoard(orderedLayout, Layout{6, 5, 4, 3, 2, 1});
     if (!board || initializeBoard(orderedLayout, Layout{1, 1, 3, 4, 5, 6})) {
         return 1;

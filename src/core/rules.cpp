@@ -4,6 +4,12 @@
 
 namespace einstein {
 
+Layout sampleLayout(std::mt19937& layoutEngine) {
+    Layout layout = orderedLayout;
+    std::shuffle(layout.begin(), layout.end(), layoutEngine);
+    return layout;
+}
+
 std::optional<Board> initializeBoard(const Layout& red, const Layout& blue) {
     if (!std::is_permutation(red.begin(), red.end(), orderedLayout.begin()) ||
         !std::is_permutation(blue.begin(), blue.end(), orderedLayout.begin())) {
