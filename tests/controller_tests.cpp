@@ -4,8 +4,51 @@
 
 #include <iostream>
 
+namespace {
+bool testAiTurn() {
+    using namespace einstein;
+    Session session;
+    int rolls = 0;
+    int choices = 0;
+    const auto nextRoll = [&] { ++rolls; return 2; };
+    const auto choose = [&](const GameState& game, Difficulty difficulty) -> std::optional<Move> {
+        ++choices;
+        if (game.dice != 2 || difficulty != Difficulty::Hard) return std::nullopt;
+        return Move{{1, 0}, {2, 0}};
+    };
+    const auto rejected = [&] {
+        return std::holds_alternative<std::string>(playAiTurn(session, nextRoll, choose));
+    };
+    if (!rejected() || !startNewGame(session, Color::Red, orderedLayout, orderedLayout, Difficulty::Hard) ||
+        !rejected() || choices != 0 || rolls != 0) return false;
+
+    session.human = Color::Blue;
+    const auto illegal = [](const GameState&, Difficulty) { return Move{{-1, 0}, {2, 0}}; };
+    if (!std::holds_alternative<std::string>(playAiTurn(session, nextRoll, illegal)) ||
+        session.game->phase != Phase::NeedMove || session.game->dice != 2 ||
+        session.game->turn != Color::Red || rolls != 1) return false;
+
+    const auto result = playAiTurn(session, nextRoll, choose);
+    const auto* turn = std::get_if<AiTurnApplied>(&result);
+    if (!turn || choices != 1 || rolls != 1 || turn->dice != 2 || turn->movedPiece.number != 2 ||
+        turn->movedPiece.color != Color::Red || !turn->applied.captured ||
+        turn->applied.captured->number != 3 || session.game->board[0][1] ||
+        !session.game->board[0][2] || session.game->board[0][2]->number != 2 ||
+        session.game->phase != Phase::NeedRoll || session.game->turn != Color::Blue || session.game->dice) return false;
+
+    session.game->phase = Phase::Finished;
+    session.game->turn = Color::Red;
+    session.game->winner = Color::Red;
+    return rejected() && choices == 1 && rolls == 1;
+}
+}
+
 int main() {
     using namespace einstein;
+    if (!testAiTurn()) {
+        std::cerr << "AI turn guards, retry or move commit failed\n";
+        return 1;
+    }
     Session session;
     int calls = 0;
     const auto fixedRoll = [&calls]() {
@@ -17,12 +60,19 @@ int main() {
         return 1;
     }
     if (!startNewGame(session, Color::Blue, orderedLayout, orderedLayout) ||
-        !session.game || session.game->turn != Color::Red ||
+        !session.game || session.human != Color::Blue ||
+        session.difficulty != Difficulty::Normal ||
+        session.game->turn != Color::Red ||
         session.game->phase != Phase::NeedRoll || session.game->dice || session.game->winner) {
         return 1;
     }
-    if (startNewGame(session, Color::Red, Layout{}, orderedLayout) ||
-        !session.game || session.human != Color::Blue) {
+    if (!startNewGame(session, Color::Blue, orderedLayout, orderedLayout, Difficulty::Hard) ||
+        !session.game || session.difficulty != Difficulty::Hard) {
+        return 1;
+    }
+    if (startNewGame(session, Color::Red, Layout{}, orderedLayout, Difficulty::Easy) ||
+        !session.game || session.human != Color::Blue ||
+        session.difficulty != Difficulty::Hard) {
         return 1;
     }
     for (int invalid : {0, 7}) {

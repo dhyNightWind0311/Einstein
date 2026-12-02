@@ -4,6 +4,7 @@
 #include <istream>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <fstream>
 
 #include <algorithm>
@@ -14,9 +15,19 @@ namespace einstein {
 
 namespace {
 
+std::optional<Difficulty> parseDifficulty(const std::string& text) {
+    if (text == "Easy") return Difficulty::Easy;
+    if (text == "Normal") return Difficulty::Normal;
+    if (text == "Hard") return Difficulty::Hard;
+    return std::nullopt;
+}
+
 std::optional<std::string> validateSession(const Session& session) {
     if (!session.game) {
         return "No game to save.";
+    }
+    if (difficultyName(session.difficulty).empty()) {
+        return "Invalid DIFFICULTY value.";
     }
     const GameState& game = *session.game;
     std::array<bool, 7> redSeen{};
@@ -76,15 +87,21 @@ std::optional<std::string> validateSession(const Session& session) {
     return std::nullopt;
 }
 
+std::string_view saveColorName(Color color) {
+    switch (color) {
+        case Color::Red:  return "RED";
+        case Color::Blue: return "BLUE";
+    }
+    return {};
+}
+
 void writeSession(std::ostream& output, const Session& session) {
     const GameState& game = *session.game;
-    const auto colorName = [](Color c) {
-        return c == Color::Red ? "RED" : "BLUE";
-    };
 
     output << "EINSTEIN 1 course_v1\n";
-    output << "HUMAN " << colorName(session.human) << '\n';
-    output << "TURN " << colorName(game.turn) << '\n';
+    output << "HUMAN " << saveColorName(session.human) << '\n';
+    output << "DIFFICULTY " << difficultyName(session.difficulty) << '\n';
+    output << "TURN " << saveColorName(game.turn) << '\n';
 
     switch (game.phase) {
         case Phase::NeedRoll: output << "PHASE NeedRoll\n"; break;
@@ -93,7 +110,7 @@ void writeSession(std::ostream& output, const Session& session) {
     }
 
     output << "DICE " << game.dice.value_or(0) << '\n';
-    output << "WINNER " << (game.winner ? colorName(*game.winner) : "NONE") << '\n';
+    output << "WINNER " << (game.winner ? saveColorName(*game.winner) : "NONE") << '\n';
     output << "SELECTED " << session.selectedPiece.value_or(0) << '\n';
     output << "BOARD\n";
 
@@ -213,12 +230,13 @@ std::variant<Session, std::string> loadSession(const std::filesystem::path& path
         return "Cannot open save file: " + path.string();
     }
     if (!readSaveHeader(input)) {
-        return "Invalid save header of version.";
+        return "Invalid save header or version.";
     }
     Session loaded;
     loaded.game.emplace();
     GameState& game = *loaded.game;
 
+    // load human field.
     std::string value;
     if (!readField(input, "HUMAN", value)) {
         return "Expected HUMAN field.";
@@ -227,6 +245,17 @@ std::variant<Session, std::string> loadSession(const std::filesystem::path& path
     if (!human) return "Invalid HUMAN color.";
     loaded.human = *human;
 
+    // load difficulty field.
+    if (!readField(input, "DIFFICULTY", value)) {
+        return "Expected DIFFICULTY field.";
+    }
+    const auto difficulty = parseDifficulty(value);
+    if (!difficulty) {
+        return "Invalid DIFFICULTY value.";
+    }
+    loaded.difficulty = *difficulty;
+
+    // load turn field.
     if (!readField(input, "TURN", value)) {
         return "Expected TURN field.";
     }
@@ -234,6 +263,7 @@ std::variant<Session, std::string> loadSession(const std::filesystem::path& path
     if (!turn) return "Invalid TURN color.";
     game.turn = *turn;
 
+    // load game phase field.
     if (!readField(input, "PHASE", value)) {
         return "Expected PHASE field.";
     }
@@ -247,6 +277,7 @@ std::variant<Session, std::string> loadSession(const std::filesystem::path& path
         return "Invalid PHASE value.";
     }
 
+    // load dice.
     int dice = 0;
     if (!readField(input, "DICE", value) || !parseInt(value, dice) || dice < 0 || dice > 6) {
         return "Invalid DICE field.";
@@ -262,6 +293,7 @@ std::variant<Session, std::string> loadSession(const std::filesystem::path& path
         game.winner = *winner;
     }
 
+    // load selected piece.
     int selected = 0;
     if (!readField(input, "SELECTED", value) || !parseInt(value, selected) ||
         selected < 0 || selected > 6) {
@@ -269,6 +301,7 @@ std::variant<Session, std::string> loadSession(const std::filesystem::path& path
     }
     if (selected != 0) loaded.selectedPiece = selected;
 
+    // load board.
     std::string line;
     if (!std::getline(input, line)) {
         return std::string{"Missing BOARD marker."};
@@ -288,8 +321,7 @@ std::variant<Session, std::string> loadSession(const std::filesystem::path& path
             std::string token;
             int code = 0;
             if (!(row >> token) || !parseInt(token, code) || code < -6 || code > 6) {
-                return "Invalid board cell at (" + std::to_string(x + 1)
-                    + "," + std::to_string(y + 1) + ").";
+                return "Invalid board cell at (" + std::to_string(x + 1) + "," + std::to_string(y + 1) + ").";
             }
 
             if (code > 0) game.board[y][x] = Piece{Color::Red, code};

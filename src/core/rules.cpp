@@ -87,6 +87,34 @@ std::optional<std::string> validateMove(const GameState& game, const Move& move)
         : "Blue must move one square left, up, or diagonally up-left.";
 }
 
+std::vector<Move> generateLegalMoves(const GameState& game) {
+    if (game.phase != Phase::NeedMove || !game.dice) {
+        return {};
+    }
+    const auto candidates = getSelectablePieces(game.board, game.turn, *game.dice);
+    if (candidates.empty()) return {};
+
+    const int step = (game.turn == Color::Red ? 1 : -1);
+    const Position directions[] = {{step, 0}, {0, step}, {step, step}};
+    std::vector<Move> moves;
+
+    for (int y = 0; y < boardSize; y++) {
+        for (int x = 0; x < boardSize; x++) {
+            const auto& piece = game.board[y][x];
+            if (!piece || piece->color != game.turn) continue;
+            if (std::find(candidates.begin(), candidates.end(), piece->number) == candidates.end()) continue;
+
+            for (const Position& direction : directions) {
+                const Move move{{x, y}, {x + direction.x, y + direction.y}};
+                if (!validateMove(game, move)) {
+                    moves.push_back(move);
+                }
+            }
+        }
+    }
+    return moves;
+}
+
 std::optional<Color> checkWinner(const Board& board, Color mover) {
     const int goal = (mover == Color::Red ? boardSize - 1 : 0);
     const auto& corner = board[goal][goal];

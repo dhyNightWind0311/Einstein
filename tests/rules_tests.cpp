@@ -5,8 +5,48 @@
 #include <random>
 #include <vector>
 
+namespace {
+bool testLegalMoves() {
+    using namespace einstein;
+    const auto sameMove = [](const Move& a, const Move& b) {
+        return a.from.x == b.from.x && a.from.y == b.from.y && a.to.x == b.to.x && a.to.y == b.to.y;
+    };
+    for (Color side : {Color::Red, Color::Blue}) {
+        GameState game;
+        game.turn = side;
+        const auto pos = [side](int x, int y) -> Position {
+            return side == Color::Red ? Position{x, y} : Position{4 - x, 4 - y};
+        };
+        const auto place = [&](Position square, Piece piece) { game.board[square.y][square.x] = piece; };
+        const Position edge = pos(4, 1);
+        const Position center = pos(2, 2);
+        place(edge, {side, 3});
+        place(center, {side, 6});
+        place(pos(3, 2), {side, 1}); // Friendly capture remains legal.
+        place(pos(3, 3), {side == Color::Red ? Color::Blue : Color::Red, 2});
+        const std::vector<Move> expected{{edge, pos(4, 2)}, {center, pos(3, 2)},
+                                         {center, pos(2, 3)}, {center, pos(3, 3)}};
+        game.dice = 4;
+        if (!generateLegalMoves(game).empty()) return false;
+        game.phase = Phase::NeedMove;
+        const auto moves = generateLegalMoves(game);
+        if (!std::is_permutation(moves.begin(), moves.end(), expected.begin(), expected.end(), sameMove)) return false;
+        game.dice = 3;
+        const auto exact = generateLegalMoves(game);
+        if (exact.size() != 1 || !sameMove(exact.front(), expected.front())) return false;
+        game.phase = Phase::Finished;
+        if (!generateLegalMoves(game).empty()) return false;
+    }
+    return true;
+}
+}
+
 int main() {
     using namespace einstein;
+    if (!testLegalMoves()) {
+        std::cerr << "Unexpected legal moves for an edge piece or a fallback candidate\n";
+        return 1;
+    }
     std::mt19937 layoutEngine(42);
     std::mt19937 replayEngine(42);
     bool sawShuffledLayout = false;
@@ -69,7 +109,7 @@ int main() {
     for (const auto& test : cases) {
         if (getSelectablePieces(position, test.color, test.dice) != test.expected) {
             std::cerr << "Unexpected candidates for "
-                      << (test.color == Color::Red ? "Red" : "Blue")
+                      << colorName(test.color)
                       << " with dice " << test.dice << '\n';
             return 1;
         }

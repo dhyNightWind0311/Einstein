@@ -17,6 +17,7 @@ std::optional<Board> initializeBoard(const Layout& red, const Layout& blue);
 
 std::vector<int> getSelectablePieces(const Board& board, Color color, int dice);
 std::optional<std::string> validateMove(const GameState& game, const Move& move);
+std::vector<Move> generateLegalMoves(const GameState& game);
 
 struct AppliedMove {
     GameState next;

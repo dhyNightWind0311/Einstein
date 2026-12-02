@@ -4,15 +4,21 @@
 
 **课程棋规共同依据 [rules.docx](rules.docx) 和 [einstein.pdf](einstein.pdf)（2026 年 11 月 18 日版，第 1.1 节）。** 本地对弈、AI、训练和规则测试共用下述棋规。Botzone 的坐标、消息和裁决另见 PDF 第 3 节及 [judger.cpp](judger.cpp)。本文中的架构、工具版本、训练规模、评分权重和阶段安排均为实施建议，不是课程新增要求。
 
-本地 CLI 已实现六项主菜单、选色、手动、顺序及随机布阵、棋盘显示、人员回合、胜负判定和存读档。人员可以完成一步棋，轮到电脑时程序提示并返回菜单。各模块进度见第 3.4 节，阶段状态见第 9 节。
+本地 CLI 已支持从新局到终局的连续人机对弈，可选择难度、暂停、保存并读档继续。Easy 已使用单步 Greedy，Normal 和 Hard 暂用 RandomLegal。各模块进度见第 3.4 节，阶段状态见第 9 节。
 
 ## 1. 产品范围与固定棋规
 
 ### 1.1 第一版产品
 
-完成一款终端中的单盘人机对弈程序，使用 C++17，实现新局、继续、保存、读取、操作说明和退出。清楚显示棋盘、坐标、人员方与 AI 方阵营、先手、当前行动方、骰子点数和本回合可选棋子。
+完成一款终端中的单盘人机对弈程序，使用 C++17，实现新局（含三档难度选择）、继续、保存、读取、操作说明和退出。清楚显示棋盘、坐标、人员方与 AI 方阵营、当前难度、先手、当前行动方、骰子点数和本回合可选棋子。
 
-第一版采用标准库和字符界面。后续增加难度选择、走棋记录、复盘和 AI 策略比较。Botzone 使用独立入口，与本地程序共用棋规和 AI。
+本地入口提供三档自选难度：
+
+- **Easy（简单贪心）**：单步评估的简单 `Greedy` 策略，适合入门体验与规则基线验证；
+- **Normal（浅层搜索，默认推荐）**：浅层 Expectiminimax 搜索（Depth 2），目标是与普通人类玩家保持约 55 开的可玩体验；
+- **Hard（竞赛级强算法）**：融合深层迭代加深、等价骰面合并、优化评估、预算保护与优势布阵的强搜索引擎，**核心定位是在 Botzone 机器对战中精益求精**，同时也在本地开局入口作为最高难度开放给想要挑战的玩家。
+
+第一版采用标准库和字符界面。后续增加走棋记录、复盘和 AI 策略比较。Botzone 使用独立入口，与本地程序共用棋规和 AI。
 
 ### 1.2 坐标、布阵与移动
 
@@ -120,7 +126,7 @@ cmake --build build --parallel 2
 
 ### 2.4 游戏项目的常用命令
 
-从包含 `CMakeLists.txt` 的项目根目录执行。启动 CLI 后选 1 开新局，选色并输入六个编号、`default` 或 `random`。人员执红时可掷骰、选子并输入起终点，人员执蓝时先显示红方电脑回合。
+从包含 `CMakeLists.txt` 的项目根目录执行。启动 CLI 后选 1 开新局，依次选色、选难度（回车默认 Normal），再输入六个编号、`default` 或 `random`。红方先行。人员执蓝时，电脑先掷骰并走棋，随后进入人员回合。
 
 ```bash
 # 日常开发：保留调试信息
@@ -198,8 +204,8 @@ einstein/
 │   └── training/simulation.cpp
 ├── apps/
 │   ├── cli_main.cpp             本地程序入口
-│   ├── arena_main.cpp           AI 对战评估入口，第二阶段
-│   └── tune_main.cpp            自动参数调优入口，第二阶段
+│   ├── arena_main.cpp           AI 对战评估入口，第 5 阶段
+│   └── tune_main.cpp            自动参数调优入口，第 5 阶段
 ├── adapters/botzone/
 │   ├── README.md                裁判协议与联调方式
 │   ├── main.cpp                 标准输入输出入口
@@ -214,7 +220,7 @@ einstein/
 │   ├── ai_tests.cpp
 │   └── fixtures/botzone_layout.json  红方布阵请求，后续在此补局面与坏存档
 ├── configs/
-│   ├── ai_default.txt           默认权重与搜索配置
+│   ├── ai_default.txt           实验与覆盖配置模板（正式三档参数内置为 C++ 常量）
 │   └── experiments/             train.txt、validation.txt、test.txt
 ├── data/
 │   ├── games/                   自动对局记录
@@ -237,16 +243,17 @@ einstein/
 | 类型 | 主要字段 | 约束 |
 | --- | --- | --- |
 | `Color` | `Red / Blue` | 用枚举表达阵营 |
+| `Difficulty` | `Easy / Normal / Hard` | 用枚举表达本地 AI 难度预设（默认 `Normal`） |
 | `Position` | `x, y` | 内部范围 0～4 |
 | `Piece` | `color, number` | 编号 1～6 |
 | `Board` | `5×5 optional<Piece>` | 空格无棋子，格子是位置的唯一事实来源 |
 | `Move` | `from, to` | 不重复保存可从棋盘推导的棋子编号 |
 | `GameState` | 棋盘、当前行动方、行动阶段、可选骰子、可选胜者 | 不包含终端和文件流 |
-| `Session` | 可选 `GameState`、人员方阵营、可选 `selectedPiece` | 暂停与读档保留已选编号，继续后可以直接输入坐标 |
-| `SearchBudget` | 深度、节点上限、可选时间预算 | 时间使用单调时钟计算 |
-| `AiConfig` | 策略、权重、预算、可选随机种子 | 默认值内置，外部参数文件可覆盖 |
+| `Session` | 可选 `GameState`、人员方阵营、`difficulty`（默认 `Normal`）、可选 `selectedPiece` | 暂停与读档保留已选编号与难度，继续后可以直接输入坐标 |
+| `SearchBudget`（待实现） | 深度、节点上限、可选时间预算 | 时间使用单调时钟计算 |
+| `AiConfig` | 已有 `strategy` 和 `weights`，缩放系数 `scale` 位于权重中 | 待扩展搜索预算、估值噪声、种子与版本信息，以及 Botzone 预设和实验配置覆盖 |
 
-当前实现扫描 25 个格子获取剩余棋子。存档头为 `EINSTEIN 1 course_v1`，读取时核验格式与规则版本。
+当前实现扫描 25 个格子获取剩余棋子。存档头保持为 `EINSTEIN 1 course_v1`，读取时核验格式与规则版本。
 
 ### 3.4 逐文件开发清单
 
@@ -254,34 +261,34 @@ einstein/
 
 | 文件（头文件 → 实现） | 已有 | 下一步要实现的方法、输入输出和调用方 |
 | --- | --- | --- |
-| `types.h` | `Color`、`Phase`、`Position`、`Piece`、`Move`、`Layout`、`Board`、`GameState`、`Session` | 各模块传递这些值类型；需要比较走法时给位置和行动增加值相等判断。棋盘是格子占用的唯一来源。正式存档和协议适配都转换到同一个模型。 |
-| `rules.h` → `src/core/rules.cpp` | `initializeBoard` 校验两组排列并建盘，`getSelectablePieces` 求候选编号，`validateMove` 检查走法。`applyMove` 在副本上移动、记录吃子并调用 `checkWinner` 判定终局或换方。`sampleLayout` 用传入的引擎打乱六个编号 | 实现 `generateLegalMoves` 时复用选子和移动校验。 |
-| `dice.h` → `src/app/dice.cpp` | `rollDice(engine)` 均匀取 1～6，CLI 创建引擎，控制器通过回调取点 | 随机布阵和后续策略各用独立于骰子的引擎。 |
-| `game_controller.h` → `src/app/game_controller.cpp` | `startNewGame` 校验成功才替换会话，红方先行。`rollIfNeeded` 同一回合复用骰子。`submitHumanMove` 检查人员身份并提交走法，成功后采用后继状态、清空选子 | 实现 `playAiTurn`，取得合法决策后复用 `applyMove`。 |
-| `console_ui.h` → `src/ui/console_ui.cpp`、`apps/cli_main.cpp` | `runConsole` 管理六项菜单。`promptHumanColor` 和 `promptLayout` 接受选色、手动、顺序与随机布阵。`playSession` 显示棋盘、行动方、骰子和候选，调用 `promptPieceNumber`、`parseMove` 和控制器，反馈吃子、胜者，支持暂停、保存与退出 | 接入电脑走棋。 |
-| `storage.h` → `src/io/storage.cpp` | `readSaveHeader`、`saveSession`、`loadSession` 与内部 `validateSession` 已实现。保存棋盘、人员方、行动方、阶段、骰子、已选编号和胜者。校验后写同目录临时文件再替换，读取成功才由 UI 替换会话 | 后续若扩展存档字段，同步维护版本兼容和坏档测试。 |
-| `evaluation.h` → `src/ai/evaluation.cpp` | `distanceToGoal(position, color)` 返回到目标角的切比雪夫距离 | 写 `extractFeatures(state, perspective)` 与 `evaluate(state, perspective, weights)`。先处理终局，再计算第 6.2 节的五项特征；即时胜率用规则模块枚举。评分由贪心、搜索和调参共用。 |
-| `ai.h` → `src/ai/ai.cpp` | `chooseRandomMove(legalMoves, engine)` 能从非空走法表均匀取一个行动 | 定义 `SearchBudget`、`AiConfig`、搜索统计；`chooseMove(state, config, engine)` 调用走法生成器，按策略调随机选步、贪心或概率搜索。仅在状态副本中试走；返回可选行动及统计。外部参数由 `loadAiConfig` 校验，缺失或非法时可回退内置值。 |
-| `simulation.h` → `src/training/simulation.cpp` | 通过核心模块复用 `sampleLayout(layoutEngine)` | `playGame(scenario, redAI, blueAI)` 根据场景初始化，用模拟器私有的骰子逐步调用 `chooseMove`、`applyMove`，输出胜者、走子记录和资源统计。`runPairedMatches` 在相同布局和骰序列上交换策略执色，汇总两盘指标。 |
-| `apps/arena_main.cpp`、`apps/tune_main.cpp` | 两个入口均提供 `--help` | Arena 的 `main` 解析第 7.5 节参数，读取配置、调用 `runPairedMatches`、导出 CSV。Tune 的 `main` 生成候选权重，分别在训练和验证场景上调用同一个模拟库，并把入选配置写入独立文件。工具之间通过库函数共享逻辑。 |
-| `adapters/botzone/main.cpp`、`protocol.h`、`protocol.cpp` | `main` 将三个标准流交给 `handleRequest`，后者解析一行布局请求并返回顺序排列 | 在 `protocol.cpp` 完善布局字段校验，增加 `decodeMoveRequest` 和 `encodeMove`；将完整棋盘、`color`、`dice` 转成 `NeedMove` 状态，交给 `chooseMove`，再把行动转回行列。协议错误走诊断流，标准输出留给 JSON。按第 8 节使用独立裁判验证。 |
+| `types.h` | 棋盘、棋子、位置、行动、阶段和会话类型齐备。`Difficulty` 含三档，`Session::difficulty` 默认为 Normal | 后续按走法比较需要补充位置和行动的值相等判断。 |
+| `rules.h` → `src/core/rules.cpp` | `initializeBoard` 校验排列并建盘，`sampleLayout` 生成随机排列。`generateLegalMoves(game)` 复用 `getSelectablePieces` 和 `validateMove` 枚举合法步。`applyMove` 在副本上移动、记录吃子，并调用 `checkWinner` 判定终局或换方 | 本阶段已完成。 |
+| `dice.h` → `src/app/dice.cpp` | `rollDice(engine)` 均匀取 1～6，控制器通过回调取点。CLI 为骰子、布阵和策略分别创建随机引擎 | 本地回合已接通。 |
+| `game_controller.h` → `src/app/game_controller.cpp` | `startNewGame` 接收难度，校验成功后建局，红方先行。`rollIfNeeded` 复用本回合骰子。`submitHumanMove` 和 `playAiTurn` 分别处理人员和电脑回合，均通过 `applyMove` 提交走法，成功后更新会话并清空选子。电脑选步回调接收已掷骰局面和会话难度 | 本地回合已接通。 |
+| `console_ui.h` → `src/ui/console_ui.cpp`、`apps/cli_main.cpp` | 六项菜单、选色、`promptDifficulty`、三种人员布阵和暂停续局均已接通。`playSession` 接受选子及坐标输入，显示难度，回显电脑点数、棋子、起终点及吃子，并刷新棋盘 | 电脑现用顺序布阵，后续在开局处接入 `chooseAiLayout`。 |
+| `storage.h` → `src/io/storage.cpp` | `readSaveHeader`、`saveSession`、`loadSession` 和内部 `validateSession` 已实现。存档保存棋盘、人员方、行动方、阶段、骰子、已选编号、胜者及 `DIFFICULTY`。校验后写同目录临时文件再替换，读取成功才替换会话 | 本阶段已完成。缺失或非法的难度字段按坏档处理。 |
+| `evaluation.h` → `src/ai/evaluation.cpp` | `distanceToGoal` 求目标角距离。`extractFeatures` 收集双方棋子位置，由 `measureSide` 按六个骰面计算选中概率，得到第 6.2 节四项特征的双方差值。`evaluate` 对终局返回 ±1，对非终局返回加权和经 `tanh` 缩放的分值 | Easy 已使用，后续供 Normal 和 Hard 搜索叶节点及调参复用。 |
+| `ai.h` → `src/ai/ai.cpp` | `makeAiConfig(difficulty)` 选取策略，`chooseMove(game, config, engine)` 分派给 `chooseRandomLegalMove` 或 `chooseGreedyMove`。`chooseRandomMove` 从候选行动中均匀抽取，供随机基线及 Greedy 同分选步复用 | 实现 Normal 浅层搜索、Hard 迭代加深与预算保护，补充搜索统计、`makeBotzoneAiConfig()`、`chooseAiLayout` 和实验配置读取 `loadAiConfig`。 |
+| `simulation.h` → `src/training/simulation.cpp` | 当前为空实现占位（`sampleLayout` 位于 `rules.cpp`） | 实现 `playGame(scenario, redAI, blueAI)`，用模拟器私有骰子逐步调用 `chooseMove`、`applyMove`，输出胜者、走子记录、节点与耗时统计；实现 `runPairedMatches` 在相同布局和预生成骰序列上交换双方执色并汇总指标。 |
+| `apps/arena_main.cpp`、`apps/tune_main.cpp` | 两个入口均提供 `--help` | Arena 的 `main` 解析第 7.5 节参数（含对手池配置），调用 `runPairedMatches` 导出 CSV。Tune 的 `main` 在训练与验证场景上执行多候选筛选与局部调优，并将入选配置写入独立文件。工具之间通过模拟库共享逻辑。 |
+| `adapters/botzone/main.cpp`、`protocol.h`、`protocol.cpp` | `main` 将三个标准流交给 `handleRequest`，后者解析一行布局请求并返回顺序排列 | 在 `protocol.cpp` 完善布局字段校验并接入 `chooseAiLayout(Difficulty::Hard, ...)`；增加 `decodeMoveRequest` 和 `encodeMove`，将完整棋盘、`color`、`dice` 转成 `NeedMove` 状态，交给 `makeBotzoneAiConfig()` 与 `chooseMove` 决策后再转回行列。协议错误走诊断流，标准输出留给 JSON。按第 8 节使用独立裁判验证。 |
 
 ### 3.5 调用顺序与状态所有权
 
-- **新局（已实现手动、顺序与随机布阵）。** `main → runConsole → promptHumanColor / promptLayout → startNewGame → initializeBoard`。人员布局按所选阵营传入，电脑使用顺序排列。选择布阵时返回菜单会保留原会话。
-- **掷骰与选子（人员已实现）。** `playSession → rollIfNeeded → nextRoll → rollDice`。UI 通过 `getSelectablePieces` 取得候选，将人员的合法选择保存在 `session.selectedPiece`。电脑回合目前在掷骰前返回菜单。
+- **新局已接通。** `runConsole` 依次调用 `promptHumanColor`、`promptDifficulty`、`promptLayout`，再由 `startNewGame → initializeBoard` 建盘。人员布局按所选阵营传入，电脑使用 `orderedLayout`。设置中途返回菜单会保留原会话。
+- **掷骰与选子已接通。** 人员回合由 `playSession`、电脑回合由 `playAiTurn` 调用 `rollIfNeeded`，需要新点数时才经回调调用 `rollDice`。UI 通过 `getSelectablePieces` 取得人员候选，将合法选择保存在 `session.selectedPiece`。
 - **人员移动。** 显示候选后走 `parseMove → submitHumanMove → applyMove → validateMove / checkWinner`。失败时返回错误给 UI，仍等待同一方使用原骰子重试。合法非终局后继由规则层切换行动方、清空骰子；控制器直接接收结果，避免切换两次。
-- **AI 和训练（待接通）。** 本地由 `playAiTurn`、训练由 `playGame`、Botzone 由 `handleRequest` 准备带点数的状态，三者均调用 `chooseMove`。它先向 `generateLegalMoves` 取得候选；随机策略调用 `chooseRandomMove`，贪心和搜索在副本上试走并调用 `evaluate`。本地和模拟器提交真实走法；Bot 输出一行坐标，由裁判推进平台棋盘。
-- **保存与继续（已实现）。** 菜单调用 `saveSession / loadSession`，选子及坐标提示处也可保存。继续或读档时，`NeedMove` 沿用原骰子，已选子时直接提示输入坐标。人员处于 `NeedRoll` 时才掷骰，`Finished` 显示结果。
+- **电脑走棋已接通。** `playSession → playAiTurn → chooseAiMove`。CLI 的选步回调调用 `makeAiConfig(session.difficulty)` 对应的配置工厂，再用 `chooseMove` 选步。控制器用 `applyMove` 提交实际走法并返回回显信息。训练入口 `playGame` 和 Botzone 走子分支仍待接入同一决策接口。
+- **保存与继续已完成。** 菜单调用 `saveSession / loadSession`，选子及坐标提示处也可保存。读档恢复难度；`NeedMove` 沿用原骰子，人员已选子时直接输入坐标，轮到电脑时自动走棋。`Finished` 显示结果。
 
 ### 3.6 测试、配置与记录文件
 
 | 路径 | 当前用途及后续写入内容 |
 | --- | --- |
-| `tests/env_check.cpp`、`tests/rules_tests.cpp` | 前者单独检查 C++17 标准库；后者逐格核对初始布局、非法排列、同号、两侧与单侧候选、空阵营及非法骰值。 |
-| `tests/controller_tests.cpp`、`tests/storage_tests.cpp` | 前者检查新局身份与阶段、失败保留旧会话和骰值范围，并通过回调计数验证同回合只掷一次、空会话及终局不掷骰。后者校验存档头及读流位置。 |
-| `tests/move_tests.cpp` | 覆盖走法校验、吃子、胜负、换方、菜单布阵、暂停与继续，以及从选子和坐标提示处保存再读取。已覆盖红蓝随机布阵、回调次数及继续时的棋盘。 |
-| `tests/ai_tests.cpp`、`tests/fixtures/` | 当前测试目标角距离和空/单走法输入。后续用指定局面检查 AI 总选合法步、立即获胜和超预算备用步。现有 `botzone_layout.json` 可直接喂给 Bot；补充第 8 节的走子样例和异常存档。 |
+| `tests/env_check.cpp`、`tests/rules_tests.cpp` | 检查 C++17 环境、初始布局与可复现的随机布阵、选子规则及非法骰值。红蓝镜像局面覆盖边界、替补候选及可吃己子的合法走法枚举。 |
+| `tests/controller_tests.cpp`、`tests/storage_tests.cpp` | 控制器测试覆盖新局难度、骰子复用、电脑回合决策回调和非法走法。存档测试覆盖存档头、三档难度往返及缺失或非法难度字段。 |
+| `tests/move_tests.cpp` | 覆盖走法、吃子、胜负、换方、难度选择与取消、红蓝布阵、电脑先手与应手回显、暂停续局，以及读档后沿用已选棋子或电脑原骰子完成走棋。 |
+| `tests/ai_tests.cpp`、`tests/fixtures/` | 已覆盖随机合法走法、四项特征、双方评分视角、终局分值、Easy 到角或清子获胜、同分容差及难度分派。搜索预算回退待测。已有 Botzone 布阵样例，走子样例和异常存档样本待补。 |
 | `configs/ai_default.txt`、`configs/experiments/{train,validation,test}.txt` | 默认参数是手工起点；每份场景文件先给出一行布局、骰子、策略种子。后续由 Arena/Tune 读取，扩展为互不重叠的三套场景。当前示例数量只用于打通流程。 |
 | `saves/`、`data/games/`、`data/metrics/` | 存档层写可恢复会话；模拟器写逐步记录；Arena/Tune 写聚合指标。它们是运行时输出目录，启动写入前创建。 |
 | `docs/{rules,architecture,test_cases,report}.md` | 分别维护规则依据、实际模块设计、可复现验收记录和课程报告。报告随实现补充算法、实测结果、分工和 AI 工具使用情况。 |
@@ -295,11 +302,11 @@ einstein/
 | --- | --- | --- |
 | `initializeBoard` | 两方编号排列 → 棋盘 | 校验排列、出发区域和重复编号 |
 | `getSelectablePieces` | 棋盘、行动方、骰子 → 候选编号 | 只处理编号规则 |
-| `generateLegalMoves` | 棋盘、行动方、骰子 → 行动集合 | 按候选棋子枚举三方向并过滤越界 |
+| `generateLegalMoves` | 只读 `GameState` → 合法行动集合 | 在有骰子的 `NeedMove` 阶段按候选棋子枚举三方向并校验 |
 | `validateMove` | 状态、行动 → 成功或具体错误 | 与生成合法走法的规则一致 |
 | `applyMove` | 状态、合法行动 → 新状态与吃子信息 | 允许吃己方；失败不修改状态 |
 | `checkWinner` | 移动后棋盘、刚行动方 → 可选胜者 | 到达角点或对方无子立即结束 |
-| `chooseMove` | 只读状态、AI 配置 → 可选行动与统计 | 使用已经生成的骰子，不修改真实状态 |
+| `chooseMove` | 只读状态、AI 配置、策略随机引擎 → `std::optional<Move>` | 使用本回合已有骰子，搜索统计待扩展 |
 
 提供带校验的公开移动入口；搜索中如需使用内部快速路径，也要限制在已经生成的合法行动上。不要让 UI、AI 和训练模块分别实现一套吃子或选子规则。
 
@@ -324,15 +331,23 @@ NeedMove → 合法移动 → 立即判断胜负
 
 主菜单包含开始新局、继续游戏、保存游戏、读取存档、操作说明和退出。无活动对局时，继续和保存给出提示。对局中支持输入 `x1 y1 x2 y2`，以及返回菜单、保存等命令。
 
+**三档自选难度交互**：在“1. 开始新局”流程中（选色之后、布阵之前），提示玩家选择本局 AI 难度：
+
+- `1. Easy（简单贪心）`
+- `2. Normal（浅层搜索，默认推荐，约 55 开）`
+- `3. Hard（竞赛级深度搜索）`
+
+输入 `1`/`2`/`3` 或直接回车选择默认 `Normal`；同时支持 `menu`（返回主菜单并保留原有会话）与 `quit`（退出程序）。输入其他内容应提示错误并重新输入。对局中每次显示棋盘时附上当前阵营、人员/AI 身份、**当前难度**、骰子和候选编号。轮到电脑行动时，须回显本回合骰子点数、移动的棋子编号、起终点坐标 `(x1,y1) -> (x2,y2)`、吃子结果（如有）及更新后的棋盘。
+
 建议使用 `std::getline` 读取整行，再进行严格解析；拒绝缺少参数、多余参数、非数字、超范围等输入。遇到输入结束应正常退出或回到可控状态，不进入无限错误循环。
 
-每次显示棋盘时附上当前阵营、人员/AI 身份、骰子和候选编号。错误提示应具体，例如“该棋子不在本回合可选范围”或“红方只能向右、下、右下移动一格”。
+错误提示应具体，例如“该棋子不在本回合可选范围”或“红方只能向右、下、右下移动一格”。
 
 ### 4.4 存档和恢复
 
-建议使用带版本号的文本格式，内容包括格式版本、规则标识、25 格棋盘、当前行动方、人员与 AI 阵营、行动阶段、骰子和游戏结果。AI 配置可作为扩展保存。
+使用带版本号的文本格式（存档头保持 `EINSTEIN 1 course_v1`），内容包括格式版本、规则标识、25 格棋盘、当前行动方、人员与 AI 阵营、**AI 难度（`DIFFICULTY`）**、行动阶段、骰子和游戏结果。完整搜索参数配置仍与存档解耦，避免存档绑定本地调参文件。
 
-读取必须分三步：读入临时对象、完整校验、成功后替换当前对局。检查棋子编号范围、同阵营编号唯一、阵营合法、双方身份互补、阶段与骰子一致，以及棋盘与终局标记一致。非终局不能出现一方已经无子或已达获胜角点的矛盾状态。
+读取必须分三步：读入临时对象、完整校验、成功后替换当前对局。检查棋子编号范围、同阵营编号唯一、阵营合法、双方身份互补、`DIFFICULTY` 存在且取值合法（仅限 `Easy`/`Normal`/`Hard`）、阶段与骰子一致，以及棋盘与终局标记一致。非终局不能出现一方已经无子或已达获胜角点的矛盾状态。
 
 解析失败、文件不存在、不支持的版本和非法内容均应返回可读错误。保存时检查写入和关闭是否成功；可先写入同目录临时文件，再在成功后替换目标文件，降低中途写坏已有存档的风险。
 
@@ -364,116 +379,195 @@ ctest --test-dir build/all --output-on-failure --no-tests=error
 
 ## 6. AI 算法路线
 
-### 6.1 哪些需要训练
+### 6.1 三档难度定位与演进路线
 
-| 方案 | 是否必须训练 | 项目定位 |
+当前已接通 RandomLegal 和 Easy。下表列出各档目标算法，Normal 与 Hard 的搜索及棋力验证待完成。
+
+| 方案 / 档位 | 算法内核 | 是否需要训练 | 项目定位与目标 |
+| --- | --- | --- | --- |
+| `RandomLegal` | 均匀随机合法走法 | 否 | 流程检查、最低强度测试基线 |
+| `Easy` | 简单贪心（`Greedy`，Depth 1） | 否（手工初值即可） | 本地入门难度、第一版可解释基线 |
+| `Normal`（本地默认） | 浅层 Expectiminimax（Depth 2） | 轻量调参 + 人机校准 | **本地主力难度，目标与普通人类玩家 55 开** |
+| `Hard`（Botzone 主体） | 深层迭代加深 Expectiminimax（Depth 3～4+、热路径优化、等价骰面合并、可选置换表/剪枝、优势布阵） | 持续迭代调优与压测 | **核心用于 Botzone 机器对战精益求精**；本地亦作为最高自选难度开放（设交互时限） |
+| 学习型价值模型 | 数据采集 + 线性/浅层模型 | 需要数据与训练 | 完成主线与 Botzone 后的纯选做研究扩展 |
+
+本地的 `Easy` 与 `Normal` 重在**交互流畅、棋力符合人类直觉且可玩性高**；工程优化、深层搜索、布阵筛选与精细调参的重心集中投入在用于 Botzone 参赛的 `Hard` 引擎上。
+
+### 6.2 评分函数与特征设计
+
+**已实现 RandomLegal 和 Easy Greedy。** RandomLegal 从全部合法行动中均匀取一步。Greedy 在副本上逐步试走，从原行动方视角评价后继局面，在与最高分相差小于 `1e-6` 的走法中均匀选取。终局胜分高于默认权重下的所有非终局分值，因此有立即获胜步时优先取胜。
+
+所有搜索叶节点先判断终局：己方胜直接返回 `+1.0`，对方胜直接返回 `-1.0`。非终局时，先在 $O(6)$ 时间内一次扫描算出每枚存活棋子的**有效被选中概率 $p_i \in [0,1]$**（枚举骰子 $1\dots 6$：同号存活给该子加 $1/6$；缺失时若仅一侧有存活子则该侧候选加 $1/6$，两侧都有则各加 $1/12$，恒满足 $\sum p_i = 1$）。基于 $p_i$ 定义以下四项均处于 $[-1, 1]$ 的低开销特征：
+
+| 特征键 | 数学定义（从评价方 `perspective` 出发） | 设计意图与说明 |
 | --- | --- | --- |
-| 随机合法走法 | 否 | 检查程序流程、提供最低基线 |
-| 手工评分与贪心 | 否 | 第一版可解释 AI |
-| 考虑骰子的搜索 | 否，但评分可调优 | 建议作为正式版本主体 |
-| 评分权重自动调优 | 需要自动对局评估 | 推荐的训练路线 |
-| 学习型价值模型 | 需要数据与训练 | 有余力时的研究扩展 |
+| `expected_progress` | 单子进度 $\text{prog}(pos) = \frac{4 - \text{distanceToGoal}(pos)}{4} \in [0,1]$；计算己方与对方的 $\sum p_i \cdot \text{prog}(pos_i)$ 之差 | **核心特征**。用真实被选中概率加权推进度，天然体现“吃掉挡路或落后己子以提高主力高推进棋子选中概率”的核心战术 |
+| `threat_diff` | 计算双方 $\max_i \big(\text{prog}(pos_i)^2 \cdot (0.5 + 0.5\,p_i)\big)$ 之差 | **领跑威胁差**。避免平均进度掩盖“对方单兵已兵临城下”的急性威胁 |
+| `win_in_one_diff` | 枚举 6 个骰面：若候选子中存在 `distanceToGoal == 1`，或对方仅剩 1 子且该候选子一步可吃掉，即计该骰面必胜；除以 6 后取己方与对方之差 | **一步必胜机会差**。直接依据格点坐标与剩余子数以 $O(1)$ 计算，**不在搜索叶节点调用 12 次 `generateLegalMoves`** |
+| `material_diff` | $\frac{\text{my\_count} - \text{opp\_count}}{6}$ | **子力差**。爱因斯坦棋中少子常提升机动性，因此**允许调参时该权重为负值或 0** |
 
-课程并未要求神经网络。建议首先完成“评分函数 + 含骰子概率的搜索”，再用自动对局调节权重；通常不需要 GPU。搜索深度与训练规模最终按实际机器测量决定。
+> [!NOTE]
+> 不将 `turn`（行动方信息）作为固定深度 Expectiminimax 与 `Greedy` 的调参特征：在同一固定搜索深度下，所有非终局叶节点的当前行动方完全相同，该特征为常量且只徒增一个无效自由度（仅在未来扩展异深度截断或监督学习时才需要）。
 
-### 6.2 基线与评分函数
+非终局静态评分采用归一化线性加权和经 `tanh` 压缩：
 
-先实现 `RandomLegal`：从合法行动中均匀随机选择，作为测试对手。再实现 `Greedy`：模拟所有合法行动，立即获胜的行动优先，否则选择局面评分最高者。
+$$\text{evaluate} = \tanh\Big(\text{scale} \cdot \sum_k w_k f_k\Big), \quad \text{约束 } \sum_k |w_k| = 1$$
 
-建议使用以下从某个固定评价方出发的特征：
+Easy 已使用手工起步权重 `expected_progress=0.45, threat_diff=0.25, win_in_one_diff=0.30, material_diff=0.00` 与 `scale=1.60`。在这组权重下，非终局评分的绝对值最多为 `tanh(1.60)`（约 0.922）。Normal 与 Hard 的权重待相应深度的搜索实现后分别调优。
 
-| 特征 | 定义建议 | 说明 |
-| --- | --- | --- |
-| 最快棋子的进度差 | 对手最短剩余距离减去己方最短剩余距离，再除以 4 | 到目标角的几何距离为 `max(abs(dx), abs(dy))`，不是实际获胜所需回合 |
-| 平均进度差 | 己方平均进度减去对方平均进度 | 表示整体推进情况 |
-| 子力差 | `(己方棋子数 - 对方棋子数) / 6` | 只能作为一个特征，棋子多不一定更好 |
-| 一步获胜机会差 | 己方下一回合可立即获胜概率减去对手对应概率 | 分别枚举六个骰子及其合法行动 |
-| 行动方信息 | 己方即将行动为 1，对手即将行动为 -1 | 区分相同棋盘在不同回合的价值 |
+### 6.3 含骰子概率的搜索：Normal 浅层搜索与 Hard（Botzone）精益求精（待实现）
 
-对“下一回合可立即获胜概率”，将每个骰子下存在至少一个获胜走法计为成功，再除以 6。双方各自计算是静态特征，不意味着双方都会在当前局面连续行动而棋盘不变。
+由于游戏包含随机掷骰，使用带机会节点的极大极小搜索（Expectiminimax）：己方决策取最大值，对手决策取最小值，尚未掷出的骰子取六面均值（[Berkeley CS188 Expectimax 说明](https://inst.eecs.berkeley.edu/~cs188/textbook/games/expectimax.html)）。搜索深度按“实际走了几步棋（ply）”计数，掷骰不扣深度，并统一从根节点 AI 视角评价。
 
-将各特征缩放到近似 `[-1,1]`，用加权和经过 `tanh` 得到非终局评分。终局直接返回胜 `+1`、负 `-1`，不再用普通特征评分。前四项初始权重可试 `0.40、0.15、0.10、0.35`，行动方权重先设为 0；这些仅为待验证起点。
+#### 核心搜索优化与伪代码
 
-吃己方棋子可能改善编号选择机会，因此不应写死为禁止行为。搜索会根据后续局面判断是否值得这样走。
-
-### 6.3 含骰子概率的搜索
-
-使用带机会节点的极大极小搜索，可称为 Expectiminimax：己方决策取最大值，对手决策取最小值，尚未掷出的骰子取六种点数的均值。随机事件用概率加权求期望是此类搜索的核心思想。[Berkeley CS188 关于机会节点的说明](https://inst.eecs.berkeley.edu/~cs188/textbook/games/expectimax.html)
-
-统一从根节点 AI 的视角评价，搜索深度按“实际走了几步棋”计数，掷骰不扣深度。以下是本项目的伪代码：
+1. **等价骰面合并（零误差提速 2～6 倍）**：在 `NeedRoll` 机会节点，若多个骰面映射出完全相同的可选棋子集合（`getSelectablePieces` 结果相同），只需搜索一次并按出现次数加权求和。中残局往往只有 2～3 组等价类，数学结果与展开 6 次完全一致。
+2. **迭代加深与严格的预算中止保护**：根节点从 `depth = 1` 逐步加深至 `max_depth`。搜索前先保底保留第一个合法步（或直接返回唯一合法步 / 一步立即获胜步）；搜索中一旦节点数或单调时钟耗尽预算，立即置位 `aborted = true` 并层层快速退出，**彻底丢弃未完成层的结果，仅采纳最近完整完成一层的决策**，杜绝半截搜索污染根节点期望值。
+3. **平局打破**：若多个走法估值差距小于 `1e-6`，用独立的策略随机引擎均匀打破平局，防止 AI 在等价局面上机械重复。
 
 ```text
-value(state, remaining_moves, root_color):
-    if state 已结束:
-        return root_color 获胜 ? +1 : -1
-    if remaining_moves == 0:
-        return evaluate(state, root_color)
+chooseMove(root_state, config, rng):
+    legal = generateLegalMoves(root_state)
+    if legal.size() == 1: return legal[0]
+    for move in legal:
+        if applyFast(root_state, move).winner == root_state.turn: return move
+
+    best_move = legal[0]
+    for depth = 1 to config.budget.max_depth:
+        aborted = false
+        best_val = -inf
+        candidates = []
+        for move in orderMoves(root_state, legal):
+            next = applyFast(root_state, move)
+            val = expectiminimax(next, depth - 1, root_state.turn, aborted, budget)
+            if aborted: break
+            if val > best_val + 1e-6:
+                best_val = val
+                candidates = [move]
+            else if abs(val - best_val) <= 1e-6:
+                candidates.push_back(move)
+        if aborted: break
+        best_move = pickRandom(candidates, rng)   // 仅在整层完整完成后更新
+    return best_move
+
+expectiminimax(state, remaining_moves, root_color, aborted, budget):
+    if budgetExhausted(budget): aborted = true; return 0
+    if state.winner: return state.winner == root_color ? +1.0 : -1.0
+    if remaining_moves == 0: return evaluate(state, root_color, config)
 
     if state.phase == NeedRoll:
-        return 六个 value(state 设置对应骰子并进入 NeedMove,
-                         remaining_moves, root_color) 的平均值
+        total = 0.0
+        for (representative_dice, multiplicity) in groupEquivalentDice(state):
+            child_val = expectiminimax(withDice(state, representative_dice),
+                                       remaining_moves, root_color, aborted, budget)
+            if aborted: return 0
+            total += multiplicity * child_val
+        return total / 6.0
 
-    values = []
-    for move in generateLegalMoves(state):
-        next = 在副本上执行移动、检查胜负，未结束才切换行动方
-        values 加入 value(next, remaining_moves - 1, root_color)
-
-    return 当前行动方为 root_color ? max(values) : min(values)
+    legal = generateLegalMoves(state)
+    best = (state.turn == root_color) ? -inf : +inf
+    for move in orderMoves(state, legal):
+        child_val = expectiminimax(applyFast(state, move),
+                                   remaining_moves - 1, root_color, aborted, budget)
+        if aborted: return 0
+        best = (state.turn == root_color) ? max(best, child_val) : min(best, child_val)
+    return best
 ```
 
-根节点已经知道本回合点数，直接枚举该点数下的合法走法；只对未来未知骰子展开概率分支。不能提前读取模拟器实际准备使用的未来骰子序列。
+#### Normal 与 Hard 的差异化实现重点
 
-从 2～3 步深度开始评估，再考虑迭代加深、局面缓存和节点预算。每次决策先保留一个合法备用行动，只采用完整完成的一层搜索结果；预算耗尽时返回最近完整结果。普通极大极小的剪枝规则不能未经修改直接套用到机会节点。
+- **Normal（本地默认，浅层搜索）**：
+  - 固定 `max_depth = 2`（己方 1 步 + 对手 6 面骰应手，约 50～60 个叶节点，Release 下 `< 0.5 ms`）。
+  - 仅开启等价骰面合并，不引入置换表与复杂剪枝，代码简单稳健、瞬时响应。
+  - 在 `AiConfig` 中支持可选的根节点估值微弱噪声 `noise`（默认 `0.0`，仅在需要微调与玩家 55 开体感时启用）：对根节点各合法步估值加入 `[-noise, +noise]` 均匀扰动再选最大值，保持基础战术不犯蠢的同时提供适度波动。
 
-缓存键至少包括棋盘、行动方、骰子状态、搜索深度；若不同根评价方或权重版本共享缓存，也要包含它们或在每次决策时清空缓存。
+- **Hard（Botzone 竞赛级引擎，精益求精）**：
+  - **热路径零堆分配数据结构**：在 AI 搜索内部使用紧凑棋盘表示（如存双方 1～6 号棋子的坐标数组或位编码）及栈上定长走法数组（`std::array<Move, 6>`），避免在递归中频繁分配 `std::vector`，成倍提升每秒搜索节点数（NPS）。
+  - **更深迭代加深与残局深化**：开局/中局稳定完成 `Depth 3 ～ 4`；进入残局棋子减少后，等价骰面骤降，迭代加深自动在预算内突破至 `Depth 5 ～ 8` 甚至直接算穿终局。
+  - **走法排序与置换表**：根节点及内部节点按“吃子 / 靠近目标角”排序；若搜索深度达到 Depth 4+，可启用紧凑置换表（键至少包含 25 格紧凑编码、行动方、骰子/阶段、剩余深度），提升重复局面命中率。
+  - **机会节点边界剪枝（可选进阶）**：基于全局值域严格位于 `[-1, 1]` 的特性，可进一步引入 Expectimax 专用的 Star1 / Star2 边界剪枝（**普通极大极小 Alpha-Beta 不能直接套用到机会节点**），开启前须用回归测试确认剪枝版与无剪枝 Expectiminimax 在所有采样局面上返回完全一致的估值。
+  - **严格单步预算控制**：Botzone 模式下根据平台单步/全局时限动态分配单步时间上限（例如留足安全余量的 `300 ms ～ 800 ms`）与节点上限；本地玩家自选 `Hard` 时可设较短时限（如 `300 ms`）兼顾强棋力与交互流畅度。
+
+### 6.4 AI 布阵策略
+
+人员随机布阵已接入 CLI。本地电脑和 Botzone 布阵响应目前均使用顺序排列，以下分档布阵策略待实现。
+
+- **`Easy` / `Normal`（本地对局）**：使用 `sampleLayout(layoutEngine)` 生成合法随机布阵（或从均衡模板池随机抽取），避免玩家摸清固定套路、提升每盘对弈新鲜感。
+- **`Hard`（Botzone 参赛与本地最高难度）**：结合出发区几何特性（例如红方显示坐标 `(2,2)` 即内部/平台坐标 `[1,1]` 格是唯一到目标角 `[4,4]` 仅需 3 步的格位，主对角线位置易快速突进，边缘格位易灵活避让/自吃）并通过 `einstein_arena` 大规模配对评估筛选优势布局模板池，每次比赛从 Top 模板中加权随机选用，兼具强度与防针对性。
 
 ## 7. AI 如何训练与验证
 
-### 7.1 推荐路线为自动调参
+### 7.1 双轨训练目标
 
-建立无界面的 C++ 自动对局器 `einstein_arena`，使用正式棋规进行 AI 对 AI 对局。参数调优器 `einstein_tune` 修改评分权重，再调用自动对局器比较效果。训练工具也用 C++ 实现，保持项目语言和部署方式统一。
+训练体系用纯 C++（`einstein_arena` 与 `einstein_tune`）围绕两个明确且分离的目标展开：
 
-训练前必须先通过规则与存档测试；否则训练可能只是在利用程序错误。
+1. **Normal 轻量校准轨道**：以极低时间成本验证评估函数与 Depth 2 搜索正常有效，并将本地默认难度校准到**与普通人类玩家约 55 开**，不过度追求“碾压”。
+2. **Hard / Botzone 精益求精轨道**：持续投入在搜索工程优化（NPS 与可完成深度）、深层权重调优、优势布阵筛选以及 Botzone 实战日志复盘上，追求比赛胜率最大化。
 
-### 7.2 自动对局器需要记录什么
+### 7.2 自动对局器、步数上界与配置规范
 
-每盘记录规则版本、双方策略与权重版本、布局种子、骰子种子、策略随机种子、先手、胜者、每步骰子和行动、搜索节点数及耗时。汇总记录胜率、非法行动数、超预算次数、平均和高分位决策耗时。
+无界面自动对局器 `einstein_arena` 使用与线上完全一致的 `rules.cpp` 推进比赛，必须区分三套独立随机流（布局随机、骰子随机、策略打破平局随机），并直接保存每组场景的真实布阵与预生成骰子序列，避免不同编译器下 `std::mt19937` 分布实现差异导致不可复现。
 
-布局随机、骰子随机、策略探索随机使用独立随机引擎。保存实际生成的布局和骰子序列，避免跨编译器的随机分布实现差异影响复现。
+- **严格步数上界与无死循环保障**：爱因斯坦棋红方只能向右/下/右下、蓝方只能向左/上/左上移动，任意合法步均使移动棋子的曼哈顿坐标和严格单调推进（红方 `x+y` 至少 `+1`，蓝方 `x+y` 至少 `-1`），单方全部 6 子最大步数之和不超过 36 步，因此一盘完整对局总回合数严格小于 **80 步**。每组实验场景只需预生成 **100 步骰子序列**即可确保绝对够用且不可能陷入无限循环。
+- **配对评估机制**：每个场景固定跑两盘（第 1 盘 A 红 B 蓝，第 2 盘 B 红 A 蓝），使用完全相同的双方初始布局与按行动步索引的预生成骰子序列；该场景记分 $s_i \in \{0, 0.5, 1\}$（两盘全胜记 1，一胜一负记 0.5，全负记 0）。预生成骰子仅由模拟器读取，严禁泄露给 AI。
+- **记录指标**：每盘记录规则版本、特征版本、双方配置、先手、胜者、步数、总节点数、单步 P50/P95/P99/Max 耗时、非法步数（必须为 0）与超预算次数，并支持导出 CSV。
 
-每个实验场景配对运行两盘。两盘均由红方先手，使用相同布局和按行动步索引的骰子序列，第二盘交换两种策略执掌的颜色，使每种策略各执先一次。预生成序列只能由模拟器读取，不能传给 AI。
+#### 配置文件与场景集约定
 
-对手池至少包含随机基线、手工贪心、旧版最佳搜索策略。不能仅通过击败随机策略就认定新版本更强。
+`configs/ai_default.txt` 及调优输出文件采用统一键值对文本格式，覆盖策略、预算与权重，确保工具链与测试可无歧义解析：
 
-### 7.3 一次完整调参流程
+```ini
+rule_version=course_v1
+feature_version=2
+strategy=Expectiminimax
+depth=2
+max_nodes=0
+time_limit_ms=0
+noise=0.00
+scale=1.60
+expected_progress=0.45
+threat_diff=0.25
+win_in_one_diff=0.30
+material_diff=0.00
+```
 
-1. 固定规则、特征定义、搜索深度和节点预算，保存手工基线权重。
-2. 预先划分训练、验证和最终测试场景，三者使用互不重叠的布局与随机种子配置。
-3. 从当前权重产生候选：每次选择一个或几个权重加上小扰动，例如 `±0.05`、`±0.10`；适当限制数值范围。
-4. 在相同训练场景上比较候选和当前最佳，对固定对手池计算平均表现；非法行动为零是基本条件。
-5. 有稳定改善才更新当前最佳；多轮无改善时缩小扰动幅度，也可从不同初值重启。
-6. 定期使用验证集检查候选，按验证表现选择版本；最终测试集只在版本冻结后使用。
-7. 输出参数文件、实验配置、代码版本和结果表。新权重未通过验证时继续使用旧版本。
+`configs/experiments/` 下维护三份**完全互不重叠**的配对场景文件（`train.txt`、`validation.txt`、`test.txt`），每行记录 `layout_seed dice_seed strategy_seed`（或由 `arena_main` 根据场景种子统一预展开布局与 100 步骰列）。评估对手通过命令行 `--opponent` 显式指定（可重复传入构成对手池）。
 
-小规模调参可从每个候选约 200 盘配对对局开始，候选多时先粗筛；入围版本用约 1,000 盘验证，最终版本用约 2,000 盘独立评估。这些是预算起点，不是有效性的保证，实际数量应结合耗时和结果波动调整。
+### 7.3 分阶段训练与校准流程
 
-训练和验证若反复使用同一批场景会产生适应偏差，因此最终测试场景要保留。小幅胜率变化需要检查不确定性：建议以“配对场景”为单位重复抽样，给出胜率差的区间，或使用多批独立场景验证，不能把相关的两盘当成完全独立样本夸大证据。
+训练前必须先通过全部规则、控制器与存档测试。随后按以下四阶段推进：
 
-### 7.4 学习型价值函数作为可选扩展
+1. **阶段 A：基准阶梯验证（无须调参，验证正确性与强度梯度）**
+   - 在 `validation.txt`（扩充至 **500 组配对 = 1,000 盘**）上用手工起步权重让 `RandomLegal`、`Easy (Greedy)`、`Normal (Depth 2)`、`Hard (Depth 3+)` 两两配对对抗。
+   - 验收标准：非法步为 0，单步耗时符合预期（`Normal` < 1 ms，`Hard` 满足设定时限），胜率呈现清晰的 `RandomLegal < Easy < Normal < Hard` 单调阶梯。
 
-如果希望增加真正的数据驱动模型，可先训练一个小型价值函数，不必直接做复杂神经网络或完整强化学习系统。
+2. **阶段 B：Normal 轻量权重调优（Depth 2）**
+   - 原先“200 盘下做 `±0.05` 随机爬山”受随机误差影响过大（200 盘标准误约 3%，微小权重改动无法分辨）。改用**粗筛 + 局部细化**策略，全程强制权重满足 $\sum |w_k| = 1$：
+     - **粗筛**：生成 15～25 组跨度较大的代表性权重（`expected_progress ∈ [0.30, 0.65]`、`threat_diff ∈ [0.10, 0.40]`、`win_in_one_diff ∈ [0.15, 0.45]`、`material_diff ∈ {-0.10, 0.00, +0.10}`），在 `train.txt`（**300 组配对 = 600 盘**）上对战对手池（50% `Easy` + 50% `Normal 手工基线`）。
+     - **局部细化与验证**：取粗筛 Top 3 组合，以 `0.10` 步长做坐标微调生成约 10 组候选，在 `validation.txt`（**500 组配对 = 1,000 盘**）上直接与 `Normal 手工基线` 配对对抗选优。
+     - **独立终测**：将优胜权重放到从未参与调参的 `test.txt`（**1,000 组配对 = 2,000 盘**）评估，按配对得分 $s_i \in \{0, 0.5, 1\}$ 直接计算胜率均值与 95% 置信区间（$\bar{s} \pm 1.96 \cdot \text{SE}$），确认稳定不弱于基线才固化。
 
-建议流程：用已完成的搜索策略与混合对手产生完整对局，采集局面特征及最终结果；从固定红方视角标记胜为 `+1`、负为 `-1`，并将当前行动方作为特征。模型使用 `v = tanh(w·x + b)`，最小化 `(v-z)^2`，通过梯度下降更新 `w` 和 `b`。
+3. **阶段 C：Normal 人机 55 开体感校准**
+   - 在本地 CLI 启用 `Normal` 试玩 10～20 盘（红蓝各半）：
+     - 若人类玩家胜率明显偏高（> 65%），检查特征权重或微调至 Depth 3（设短时间预算）；
+     - 若 AI 过于犀利导致人类玩家胜率偏低（< 35%），**无需改搜索算法代码**，只需在 `Normal` 内置配置中适当上调 `noise`（例如 `0.03 ～ 0.08`）轻微柔化根节点选步，复测直至人类胜率稳定在 **45% ～ 55%** 区间。
 
-按“整盘对局”划分数据，不能将同一盘的相邻局面拆到训练集和测试集。对大量相似局面进行抽样，避免一盘特别长的棋占据过多训练权重。终局结果监督得到的是数据中对战策略下的结果估计，不保证等于最优对抗价值。
+4. **阶段 D：Hard（Botzone）精益求精持续迭代**
+   - 专门面向 Botzone 评分与比赛名次，围绕 `Hard` 引擎循环推进四项打磨：
+     1. **搜索速度与深度压测**：在 Release 下统计热路径优化、等价骰面合并、走法排序与（可选）置换表/边界剪枝后的 NPS 与 P95/P99/Max 耗时，在严格不超平台时限的前提下争取稳定搜到更深层数；
+     2. **深层搜索权重精调**：在 Depth 3/4 与真实时间预算条件下重新执行 `einstein_tune` 筛选 + 独立 2,000 盘校验（允许引入专门针对攻杀或残局的权重偏好）；
+     3. **优势布阵模板筛选**：使用 `einstein_arena` 对候选经典布局做配对赛评估，筛选并验证高胜率布阵池；
+     4. **实战复盘回归**：收集 Botzone 平台有效对局日志，用本地复盘脚本分析关键失误局面，转化为固定单元测试与校验样本持续改进。
 
-将训练好的模型放入原搜索器的叶节点评分位置，在相同预算下与手工评分比较。模型视角为红方时，蓝方搜索要取相反数。参数文件写入特征版本和规则版本；加载失败时使用内置默认参数。
+### 7.4 可选研究扩展：学习型价值函数
 
-后续可以迭代“生成新对局 → 训练新模型 → 对抗评估”，并保留旧模型作为对手池成员。模型更复杂或训练轮数更多不等于棋力必然提高，升级依据仍是未参与训练的对抗评估。
+本节仅作为**完成本地三档对弈与 Botzone `Hard` 参赛调优之后的纯选做扩展**，不阻塞主线交付。
 
-### 7.5 计划中的训练命令
+若希望尝试数据驱动估值，可在 `Hard` 搜索完成后利用它自对弈产生完整棋局，按“整盘对局”划分训练集与测试集（避免同一盘相邻局面泄露），在红方固定视角下对抽样局面用 `v = tanh(w·x + b)` 最小化终局误差 $(v - z)^2$（需保留 `turn` 作为特征；用于蓝方时取相反数），最后放入搜索叶节点在相同时间预算下与手工/调参权重做 2,000 盘独立对照。只有确认在未见对局上显著更强时才采用。
 
-以下是待实现的命令接口示例。`games` 指总盘数，配对评估要求其为偶数；实验配置应记录具体对手池和互不重叠的场景划分。
+### 7.5 计划中的训练命令与内置常量约定
+
+以下是 `einstein_arena` 与 `einstein_tune` 的待实现命令行接口（`--games` 指总盘数，配对评估要求为偶数）：
 
 ```bash
 cmake -S . -B build/train -G Ninja \
@@ -481,22 +575,35 @@ cmake -S . -B build/train -G Ninja \
   -DEINSTEIN_BUILD_TRAINING=ON
 cmake --build build/train --parallel 2
 
-# 在固定场景上建立基线
+# 1. 在验证集上对比 Normal 候选与基线（配对 1000 盘）
 ./build/train/einstein_arena \
   --candidate configs/ai_default.txt \
+  --opponent configs/ai_easy.txt \
   --suite configs/experiments/validation.txt \
   --games 1000 \
-  --output data/metrics/baseline.csv
+  --output data/metrics/normal_vs_easy.csv
 
-# 调参；输出路径与默认参数分开，验证后再决定是否替换
+# 2. 对 Normal 或 Hard 进行自动调参（训练与验证场景分离，输出到独立候选文件）
 ./build/train/einstein_tune \
   --initial configs/ai_default.txt \
+  --opponent configs/ai_normal_baseline.txt \
   --train-suite configs/experiments/train.txt \
   --validation-suite configs/experiments/validation.txt \
+  --train-games 600 \
+  --val-games 1000 \
   --output configs/ai_candidate.txt
+
+# 3. 独立终测（2000 盘，仅在候选版本冻结后运行）
+./build/train/einstein_arena \
+  --candidate configs/ai_candidate.txt \
+  --opponent configs/ai_normal_baseline.txt \
+  --suite configs/experiments/test.txt \
+  --games 2000 \
+  --output data/metrics/final_eval.csv
 ```
 
-第一版默认参数内置于程序，以便助教无需训练即可运行。训练结果与运行程序解耦；Botzone 如限制读取文件，未来可将最终参数作为 C++ 常量编译进去。
+> [!IMPORTANT]
+> **零外部文件依赖约定**：训练与调优完成并经过 `test.txt` 独立验证后，最终选定的 `Easy`、`Normal`、`Hard`（含 Botzone 专用预算与优势布阵池）参数全部直接编译为 C++ 常量（`makeAiConfig(Difficulty)` / `makeBotzoneAiConfig()`）。这样无论助教在本地验收还是在 Botzone 沙箱运行单二进制，均**无需读取外部配置文件即可开箱即用**；外部参数文件仅在离线实验对比与调参时覆盖使用。
 
 ## 8. Botzone 接口预留
 
@@ -515,10 +622,10 @@ Botzone 适配器通过标准输入读取一行 JSON 请求，通过标准输出
 
 ### 8.2 开发顺序
 
-1. **接通布阵。** 在 `adapters/botzone/main.cpp` 读取一行请求，按 `phase` 分派，向标准输出写一行紧凑 JSON。将 JSON 解析、校验和序列化放进 `protocol.cpp`。第一版可固定回答 `{"layout":[1,2,3,4,5,6]}`，第一个数字对应请求中的 `region[0]`。红蓝双方都按收到的顺序放子。这一响应与 `{"code":0}` 等价。
+1. **接通布阵。** 在 `adapters/botzone/main.cpp` 读取一行请求，按 `phase` 分派，向标准输出写一行紧凑 JSON。将 JSON 解析、校验和序列化放进 `protocol.cpp`。第一版可固定回答 `{"layout":[1,2,3,4,5,6]}`（与 `{"code":0}` 等价）；正式参赛时调用 **`chooseAiLayout(Difficulty::Hard, layoutEngine)`** 从第 6.4 节筛选出的优势布阵模板池中选取排列，并按 `region` 顺序输出。
 2. **把走子请求转换为局面。** 从 `board[r][c]` 读取 5×5 个整数，按符号还原阵营、按绝对值还原编号，内部位置取 `Position{x=c, y=r}`。用请求的 `color` 和 `dice` 建立 `NeedMove` 状态。`red_code`、`blue_code` 是双方的初始布局编号，`opp_code` 是对手的编号。`lastx0,lasty0,lastx1,lasty1` 描述对手上一步，红方第一步收到的四个值均为 `-1`。当前棋盘已包含上一步的结果，可直接用于决策。
-3. **接入合法走法，再接 AI。** 第一版调用 `generateLegalMoves`，选取一个合法行动，按 `x0=from.y, y0=from.x, x1=to.y, y1=to.x` 输出。裁判接受走子后，再接入共用的 `chooseMove`。搜索耗尽预算时，返回本回合事先保留的合法行动。菜单、棋盘显示和调试文字均留在协议输出之外。
-4. **独立构建参赛程序。** 使用第 5 节的 `einstein_botzone` 目标。JsonCpp 在 Botzone 开关内查找并链接。日常构建默认关闭此目标；开发适配器时启用 `-DEINSTEIN_BUILD_BOTZONE=ON`。提交前按平台公告核对允许的库、编译环境、时限和打包方式。
+3. **接入合法走法，再接入 `Hard` 竞赛引擎。** 第一版调用 `generateLegalMoves` 选取合法行动验证联调通路，按 `x0=from.y, y0=from.x, x1=to.y, y1=to.x` 输出。裁判接受走子后，直接接入 **`makeBotzoneAiConfig()`（`Hard` 级竞赛配置）与 `chooseMove`**。必须启用严格单步时间预算控制与完整层回退保护：搜索前先保留合法备用步，预算耗尽时立即返回最近完整完成层的最佳行动。菜单、棋盘显示和调试文字均留在协议输出之外。
+4. **独立构建与零文件依赖部署。** 使用第 5 节的 `einstein_botzone` 目标（启用 `-DEINSTEIN_BUILD_BOTZONE=ON`）。后续将 Botzone `Hard` 权重、缩放系数与布阵池编译为 C++ 常量，使参赛二进制**不依赖任何外部配置文件**即可在评测沙箱运行。提交前按平台公告核对允许的库、编译环境、时限和打包方式。
 
 ### 8.3 可复现的首步样例
 
@@ -550,13 +657,13 @@ Botzone 适配器通过标准输入读取一行 JSON 请求，通过标准输出
 | 阶段 | 编写顺序 | 完成条件 | 当前进度 |
 | --- | --- | --- | --- |
 | 0 环境 | 工具安装 → 环境检查示例 → Git 与基础 CMake | 小程序能编译运行 | 已完成 |
-| 1 核心 | 数据类型 → 布阵 → 选子 → 走法 → 吃子 → 胜负 | 指定局面测试全部通过 | 部分完成：建盘、选子、单步执行与胜负已实现，走法枚举待做 |
-| 2 对局 | 阶段机 → 骰子 → 输入解析 → 棋盘与菜单 → 随机合法 AI | 可完整进行一盘人机对弈 | 部分完成：菜单与人员回合已实现，电脑回合待接入 |
-| 3 恢复 | 存档格式 → 完整校验 → 读写错误处理 → 暂停续局 | 已掷骰存档恢复后点数不变，读档失败保留原局 | 已实现会话读写、错误处理和暂停续局 |
-| 4 策略 | 贪心评分 → 概率搜索 → 节点预算与合法备用行动 | 决策合法，搜索结果可解释，性能可测量 | 待实现，已有目标角距离与随机选步辅助函数 |
-| 5 调优 | 自动对局 → 数据记录 → 参数搜索 → 独立评估 | 有可复现的基线与对比结果 | 待实现，已有随机排列和命令行帮助 |
+| 1 核心 | 数据类型 → 布阵 → 选子 → 走法 → 吃子 → 胜负 | 指定局面测试全部通过 | **已完成**，含双方合法走法枚举 |
+| 2 对局 | 阶段机 → 骰子 → 三档难度选择 → 输入解析 → 电脑回合回显 | 可选择 `Easy/Normal/Hard` 完整进行一盘人机对弈 | **已完成**，三档均可开局并连续对弈，具体棋力见阶段 4 |
+| 3 恢复 | 存档格式 → 扩展 `DIFFICULTY` 字段 → 完整校验 → 暂停续局 | 已掷骰存档恢复后点数与难度不变，读档失败保留原局 | **已完成**，三档难度往返、坏档处理及已掷骰续局均有测试 |
+| 4 策略 | 四项特征评估 → Easy Greedy → Normal 浅层搜索 → Hard 迭代加深与预算保护 → AI 布阵 | 三档决策合法、预算超限能安全回退、性能可测量 | **部分完成**，RandomLegal、四项特征评估与 Easy Greedy 已接通。Normal 和 Hard 暂用 RandomLegal，正式搜索和分档布阵待做 |
+| 5 调优 | 自动对局 → 基准阶梯赛 → `Normal` 轻量调参与人机 55 开校准 → `Hard`（Botzone）精益求精调优与布阵筛选 | 强度梯度可复现，`Normal` 人机约 55 开，`Hard` 经独立终测验证 | 待实现，已有随机排列和命令行帮助 |
 | 6 交付 | 文档 → 验收局面 → 干净环境编译 → 打包 | 助教按说明即可构建、运行和演示 | 进行中，已有构建说明与部分验收用例 |
-| 7 参赛 | 按 PDF 和裁判实现适配器 → 样例与实战验证 | 两个阶段响应通过裁判，并完成平台验证 | 部分完成：已接布阵响应，走子与整盘联调待做 |
+| 7 参赛 | 按 PDF 和裁判接入 `Hard` 竞赛级引擎与布阵池 → 样例与平台实战迭代 | 两阶段输出通过裁判，并在 Botzone 实战复盘持续优化 | 部分完成：已接布阵响应，走子、强 AI 接入与整盘联调待做 |
 
 第 7 阶段可在棋规核心完成后与后期本地工作穿插进行。核心功能未完成时，不让 GUI、复盘或复杂训练占用主要开发时间。报告从第 1 阶段开始记录设计理由和测试结果，避免最后凭记忆补写。
 
@@ -565,29 +672,30 @@ Botzone 适配器通过标准输入读取一行 JSON 请求，通过标准输出
 **本地人员侧已实现**：六项菜单、选色与红方先手、手动、顺序及随机布阵、棋盘显示、掷骰与合法选子、起终点输入与重试、移动与双方吃子、角点胜与清子胜、换方、暂停、保存及读取。继续对局可恢复到选子或输入坐标的位置。第 3.6 节列出对应测试。
 
 - **人员布阵已完成。** 新局支持手动输入、`default` 和 `random`。随机布阵只洗牌一次，按所选阵营落位。暂停后继续或重新启动程序读档均保留原棋盘。
-- **完整人机对局待接通。** 人员走棋和规则判定已实现。电脑目前固定顺序布阵，轮到电脑时返回菜单。合法走法枚举、电脑决策与连续人机回合仍待实现。
-- PDF 第 3 节的合法布局响应已由课程裁判接收。适配器目前只按 `phase` 分派，规划中的 `color`、`region` 字段校验和走子响应尚待实现。
+- **自选难度与完整人机回合已接通。** 人员可执任一方。电脑自动掷骰或沿用读档点数，选步后回显棋子、坐标和吃子结果，更新棋盘，继续下一回合或显示胜者。Easy 使用 Greedy，Normal 和 Hard 暂用随机合法走法。
+- PDF 第 3 节的合法布局响应已由课程裁判接收。适配器目前只按 `phase` 分派，规划中的 `color`、`region` 字段校验、`Hard` 布阵与走子响应尚待实现。
 
-下表列出整个项目的验收目标。功能是否已接入见上文，表中的场景也用于后续回归。
+当前 Debug 与 Release 构建下的 6 项 CTest 均已通过。下表列出整个项目的验收目标。功能是否已接入见上文，表中的场景也用于后续回归。
 
 | 分类 | 必测场景 | 预期结果 |
 | --- | --- | --- |
 | 初始布局 | 自动布局多次生成；手动编号重复或缺失 | 正确布局始终为三角形；错误输入被拒绝 |
+| 难度选择 | 开局选 `1 (Easy)`、`2 (Normal)`、回车默认、`3 (Hard)`；非法输入；中途 `menu` 返回；电脑回合界面 | 正常写入对应难度，回车默认 `Normal`，非法重试、`menu` 不破坏原对局；电脑回合回显点数、棋子、起终点、吃子与棋盘 |
 | 选子 | 同号存在；上下候选都存在；仅一侧存在 | 同号必选，否则分别取下侧最大与上侧最小编号 |
 | 具体编号 | 骰子 4，剩余 `1,3,6`；骰子 4，剩余 `1,2` | 前者候选 `3,6`；后者仅 `2` |
 | 移动 | 每个方向、边界、走两格、后退、起点为空 | 合法动作执行；其余拒绝且状态不变 |
 | 吃子 | 吃敌方、吃己方 | 落点原棋子均被移除 |
 | 胜负 | 到对方角点；仅进入对方非角点出发格；吃掉最后一枚敌子 | 第一、第三种结束；第二种不因进入区域而获胜 |
 | 先手 | 人员分别执红、执蓝开新局 | 两盘均由红方先行，分别由人员、AI 行动 |
-| 回合 | 非法输入后重试；返回菜单后继续 | 骰子与行动方保持不变 |
-| 存档 | 未掷骰保存；已掷骰未走棋保存；AI 行动前保存 | 恢复正确阶段，不重掷已有骰子 |
-| 坏存档 | 缺失、截断、重复编号、错误阶段、未知版本 | 提示错误，不覆盖原对局 |
-| AI | 多种局面和点数；立即可胜；预算耗尽 | 输出始终合法，优先处理立即胜利，预算不足可返回合法备用行动 |
-| 训练 | 同配置复现；检查最终测试场景不参与调参 | 记录可核对，无场景泄漏 |
-| Botzone | 第 8 节的布阵、首步、非法响应和整盘联调 | 两个阶段的输出均能被课程裁判解析，合法对局走到终局 |
+| 回合 | 非法输入后重试；返回菜单后继续 | 骰子、行动方与当前难度保持不变 |
+| 存档 | 未掷骰保存；已掷骰未走棋保存；AI 行动前保存；覆盖三档难度 | 恢复正确阶段与对应难度，不重掷已有骰子 |
+| 坏存档 | 缺失、截断、重复编号、错误阶段、未知版本、缺失或非法 `DIFFICULTY` | 提示错误，不覆盖原对局 |
+| AI | 三档（`Easy/Normal/Hard`）在多种局面和点数；立即可胜；预算耗尽；同分打破 | 输出始终合法，优先立即胜利，预算不足返回最近完整层备用行动 |
+| 训练 | 基准阶梯赛；同配置复现；检查 `test.txt` 不参与调参；`Hard` 耗时分布 | 满足 `RandomLegal < Easy < Normal < Hard` 强度梯度，记录可核对，`Hard` 稳定满足 Botzone 时限 |
+| Botzone | 第 8 节的 `Hard` 布阵、首步、非法响应和整盘联调 | 两个阶段的输出均能被课程裁判解析，零外部文件依赖完成合法对局至终局 |
 | 构建 | 新目录配置、Debug 与 Release 测试 | 不依赖开发者机器上的临时文件 |
 
-边界测试使用固定骰子替身，避免靠运气触发情形。再进行批量完整自动对局，检查每步行动来自合法集合、棋子数不会增加、游戏结束后没有额外行动。若触发防御性步数上限，应记录为程序异常并排查，不能擅自当成课程规则中的和棋。
+边界测试使用固定骰子替身，避免靠运气触发情形。再进行批量完整自动对局，检查每步行动来自合法集合、棋子数不会增加、游戏结束后没有额外行动。按第 7.2 节的 `< 80` 步理论总步数上界，模拟器防御性步数上限设为 **100 步**；若实际对局触发该上限，应记录为程序异常并排查，不能擅自当成课程规则中的和棋。
 
 ## 11. 提交材料与报告安排
 
@@ -597,4 +705,4 @@ Botzone 适配器通过标准输入读取一行 JSON 请求，通过标准输出
 
 Word 文件规定材料截止日期为 **2027 年 1 月 1 日，具体截止时刻以课程通知为准**；还需在公布的期限内完成验收。未按要求参加指定 Botzone 比赛的作品，原则上最高评为 8.5 分。参赛不代替本地验收与个人答辩，参赛有效条件和截止时间等待课程通知。
 
-首个本地里程碑已完成：终端能显示合法初始棋盘，人员输入一步后可完成校验、吃子、胜负判断和换方。存档与恢复也已接通。接下来接入电脑走棋以完成整盘人机对弈。
+本地人机对局、存档恢复和 Easy Greedy 里程碑已完成。按第 6.3 节，下一项策略工作是实现 Normal 的 Depth 2 Expectiminimax，并用固定局面验证对手应手与六面骰的期望值。

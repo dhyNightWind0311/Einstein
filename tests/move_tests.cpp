@@ -18,6 +18,14 @@ Layout unexpectedLayout() {
     throw std::runtime_error("Unexpected random layout request");
 }
 
+std::optional<Move> unexpectedAiMove(const GameState&, Difficulty) {
+    throw std::runtime_error("Unexpected AI turn");
+}
+
+AiMoveChooser fixedMove(Move move) {
+    return [move](const GameState&, Difficulty) { return move; };
+}
+
 bool hasPiece(const std::optional<Piece>& cell, Color color, int number) {
     return cell && cell->color == color && cell->number == number;
 }
@@ -43,6 +51,38 @@ void testInput() {
     require(exit && *exit == PlayExit::QuitProgram, "EOF while choosing a piece");
 }
 
+void testColorPrompt() {
+    std::istringstream input("invalid\n1\n2\nmenu\nquit\n");
+    std::ostringstream output;
+    for (Color expected : {Color::Red, Color::Blue}) {
+        const auto choice = promptHumanColor(input, output);
+        const auto* color = std::get_if<Color>(&choice);
+        require(color && *color == expected, "Color choice or retry");
+    }
+    require(output.str().find("Invalid input") != std::string::npos,
+            "Invalid color input should print an error");
+    for (PlayExit expected : {PlayExit::BackToMenu, PlayExit::QuitProgram, PlayExit::QuitProgram}) {
+        const auto choice = promptHumanColor(input, output);
+        const auto* exit = std::get_if<PlayExit>(&choice);
+        require(exit && *exit == expected, "Color prompt menu, quit or EOF");
+    }
+}
+
+void testDifficultyPrompt() {
+    std::istringstream input("1\n2\n\ninvalid\n3\nmenu\nquit\n");
+    std::ostringstream output;
+    for (Difficulty expected : {Difficulty::Easy, Difficulty::Normal, Difficulty::Normal, Difficulty::Hard}) {
+        const auto choice = promptDifficulty(input, output);
+        const auto* level = std::get_if<Difficulty>(&choice);
+        require(level && *level == expected, "Difficulty choice, default or retry");
+    }
+    for (PlayExit expected : {PlayExit::BackToMenu, PlayExit::QuitProgram, PlayExit::QuitProgram}) {
+        const auto choice = promptDifficulty(input, output);
+        const auto* exit = std::get_if<PlayExit>(&choice);
+        require(exit && *exit == expected, "Difficulty prompt menu, quit or EOF");
+    }
+}
+
 void testMenu() {
     Session session;
     int rolls = 0;
@@ -50,7 +90,7 @@ void testMenu() {
 
     std::istringstream menuOnly("9\n5\n2\n3\n");
     std::ostringstream menuOutput;
-    require(runConsole(menuOnly, menuOutput, session, nextRoll, {}, unexpectedLayout) == 0, "Menu EOF");
+    require(runConsole(menuOnly, menuOutput, session, nextRoll, {}, unexpectedLayout, unexpectedAiMove) == 0, "Menu EOF");
     const std::string menu = menuOutput.str();
     require(menu.find("Invalid option") != std::string::npos &&
             menu.find("How to play") != std::string::npos, "Menu retry and help");
@@ -59,17 +99,20 @@ void testMenu() {
             "Menu EOF entered the new-game flow");
 
     std::istringstream play(
-        "1\n1\ndefault\n"  // New game, human red, ordered layout.
+        "1\n1\n\ndefault\n"  // New game, human red, ordered layout.
         "menu\n2\n"     // Pause before selecting, then continue.
         "2\nmenu\n2\n"  // Select R2, pause before moving, then continue.
         "2 1 3 2\n"     // Move the previously selected piece.
-        "5\n6\n1\n");
+        "menu\n5\n6\n1\n");
     std::ostringstream playOutput;
-    require(runConsole(play, playOutput, session, nextRoll, {}, unexpectedLayout) == 0, "Menu quit");
-    require(session.game && rolls == 1 && session.game->turn == Color::Blue &&
-            session.game->phase == Phase::NeedRoll && !session.game->dice && !session.selectedPiece &&
+    require(runConsole(play, playOutput, session, nextRoll, {}, unexpectedLayout, fixedMove({{3, 4}, {3, 3}})) == 0, "Menu quit");
+    require(session.game && rolls == 3 && session.game->turn == Color::Red &&
+            hasPiece(session.game->board[3][3], Color::Blue, 2) && !session.game->board[4][3] &&
+            session.game->phase == Phase::NeedMove && session.game->dice == 2 && !session.selectedPiece &&
             !session.game->board[0][1] && hasPiece(session.game->board[1][2], Color::Red, 2),
-            "Two pauses and one move should consume exactly one roll");
+            "Each new turn should roll once, and resuming a paused turn should reuse its roll");
+    require(playOutput.str().find("Computer rolled 2: B2 (4,5) -> (4,4)\nCaptured B5") != std::string::npos,
+            "Computer reply should report its roll, one-based coordinates and captured piece");
     require(playOutput.str().find("How to play") != std::string::npos && play.peek() == '1',
             "Return to menu after move, then quit before next command");
 }
@@ -110,22 +153,39 @@ void testLayoutFromMenu(bool random) {
             return custom;
         };
         std::string commands = red ? "1\n1\n" : "1\n2\n";
+        commands += "3\n";
         commands += random ? "random\n" : "2 3 4 5 6 1\n";
-        commands += red ? "menu\n2\nquit\n" : "2\nquit\n";
+        commands += "menu\n2\nquit\n";
         std::istringstream input(commands);
         std::ostringstream output;
         const auto nextRoll = [&rolls] { ++rolls; return 2; };
-        require(runConsole(input, output, session, nextRoll, {}, nextLayout) == 0 &&
+        const auto checkLayout = [&](const Board& board) {
+            for (std::size_t i = 0; i < custom.size(); ++i) {
+                require(hasPiece(board[redSquares[i].y][redSquares[i].x],
+                                 Color::Red, red ? custom[i] : orderedLayout[i]), "Red layout order");
+                require(hasPiece(board[blueSquares[i].y][blueSquares[i].x],
+                                 Color::Blue, red ? orderedLayout[i] : custom[i]), "Blue layout order");
+            }
+        };
+        int aiCalls = 0;
+        const auto opening = [&](const GameState& game, Difficulty difficulty) {
+            ++aiCalls;
+            require(!red && game.turn == Color::Red && game.dice == 2 && difficulty == Difficulty::Hard,
+                    "Red computer opening should receive the roll and chosen difficulty");
+            checkLayout(game.board);
+            return Move{{1, 0}, {2, 1}};
+        };
+        require(runConsole(input, output, session, nextRoll, {}, nextLayout, opening) == 0 &&
                 layoutCalls == (random ? 1 : 0) &&
-                session.game && session.human == human && session.game->turn == Color::Red &&
-                rolls == (red ? 1 : 0), "Custom layout and red first turn");
-        for (std::size_t i = 0; i < custom.size(); ++i) {
-            const auto& board = session.game->board;
-            require(hasPiece(board[redSquares[i].y][redSquares[i].x],
-                             Color::Red, red ? custom[i] : orderedLayout[i]), "Red layout order");
-            require(hasPiece(board[blueSquares[i].y][blueSquares[i].x],
-                             Color::Blue, red ? orderedLayout[i] : custom[i]), "Blue layout order");
-        }
+                session.game && session.human == human && session.difficulty == Difficulty::Hard &&
+                session.game->turn == human && session.game->phase == Phase::NeedMove &&
+                aiCalls == (red ? 0 : 1) && rolls == (red ? 1 : 2), "Custom layout and red first turn");
+        const std::string sides = red ? "You: Red (R)    AI: Blue (B)" : "You: Blue (B)    AI: Red (R)";
+        require(output.str().find(sides + "\nDifficulty: Hard\n") != std::string::npos,
+                "New-game summary should show the difficulty immediately after the sides");
+        if (red) checkLayout(session.game->board);
+        else require(!session.game->board[0][1] && hasPiece(session.game->board[1][2], Color::Red, 2),
+                     "Red computer must move before the blue prompt");
     }
 }
 
@@ -134,16 +194,21 @@ void testCancelNewLayout() {
     int rolls = 0;
     const auto nextRoll = [&rolls] { ++rolls; return 2; };
     std::ostringstream output;
-    // R2 is at (1,1). Select it, pause, then abandon a new blue layout.
-    std::istringstream cancel("1\n1\n2 1 3 4 5 6\n2\nmenu\n1\n2\n1 1 3 4 5 6\nmenu\n6\n");
-    require(runConsole(cancel, output, session, nextRoll, {}, unexpectedLayout) == 0 &&
+    // R2 is at (1,1). Select it, pause, then cancel during color, difficulty, and layout setup.
+    std::istringstream cancel(
+        "1\n1\n3\n2 1 3 4 5 6\n2\nmenu\n"
+        "1\nmenu\n"
+        "1\n2\nmenu\n"
+        "1\n2\n1\n1 1 3 4 5 6\nmenu\n6\n");
+    require(runConsole(cancel, output, session, nextRoll, {}, unexpectedLayout, unexpectedAiMove) == 0 &&
             session.game && session.human == Color::Red && session.game->turn == Color::Red &&
             session.game->phase == Phase::NeedMove && session.game->dice == 2 && rolls == 1 &&
-            session.selectedPiece == 2 && hasPiece(session.game->board[0][0], Color::Red, 2),
-            "Cancelling a new layout replaced the paused turn");
-    std::istringstream resume("2\n1 1 2 2\n6\n");
-    require(runConsole(resume, output, session, nextRoll, {}, unexpectedLayout) == 0 && rolls == 1 &&
-            session.game && session.game->turn == Color::Blue && !session.selectedPiece &&
+            session.difficulty == Difficulty::Hard && session.selectedPiece == 2 &&
+            hasPiece(session.game->board[0][0], Color::Red, 2),
+            "Cancelling a new game setup replaced the paused turn");
+    std::istringstream resume("2\n1 1 2 2\nquit\n");
+    require(runConsole(resume, output, session, nextRoll, {}, unexpectedLayout, fixedMove({{3, 4}, {3, 3}})) == 0 &&
+            rolls == 3 && session.game && session.game->turn == Color::Red && !session.selectedPiece &&
             !session.game->board[0][0] && hasPiece(session.game->board[1][1], Color::Red, 2),
             "Resume should move the selected piece from the original custom layout");
 }
@@ -154,31 +219,33 @@ void testSaveMenuAlias() {
     require(promptMainMenu(input, output) == MenuAction::SaveGame, "Main menu should accept save");
 }
 
+struct TempDirectory {
+    std::filesystem::path path;
+    TempDirectory() {
+        const auto base = std::filesystem::temp_directory_path();
+        for (unsigned i = 0; ; ++i) {
+            path = base / ("einstein-move-tests-" + std::to_string(i));
+            if (std::filesystem::create_directory(path)) break;
+        }
+    }
+    ~TempDirectory() {
+        std::error_code ignored;
+        std::filesystem::remove_all(path, ignored);
+    }
+};
+
 void testPausedSelection() {
-    struct TempDirectory {
-        std::filesystem::path path;
-        TempDirectory() {
-            const auto base = std::filesystem::temp_directory_path();
-            for (unsigned i = 0; ; ++i) {
-                path = base / ("einstein-move-tests-" + std::to_string(i));
-                if (std::filesystem::create_directory(path)) break;
-            }
-        }
-        ~TempDirectory() {
-            std::error_code ignored;
-            std::filesystem::remove_all(path, ignored);
-        }
-    } temp;
+    TempDirectory temp;
     const auto savePath = temp.path / "saves" / "game.txt";
     Session session;
-    require(startNewGame(session, Color::Red, orderedLayout, orderedLayout), "Start pause test");
+    require(startNewGame(session, Color::Red, orderedLayout, orderedLayout, Difficulty::Easy), "Start pause test");
     session.game->board[1][0].reset(); // Remove R4 so the candidates for 4 are R3 and R5.
     int rolls = 0;
     const auto nextRoll = [&rolls] { ++rolls; return 4; };
 
     std::istringstream beforePick("save\nmenu\n");
     std::ostringstream firstOutput;
-    require(playSession(beforePick, firstOutput, session, nextRoll, savePath) == PlayExit::BackToMenu &&
+    require(playSession(beforePick, firstOutput, session, nextRoll, savePath, unexpectedAiMove) == PlayExit::BackToMenu &&
             !session.selectedPiece && session.game->phase == Phase::NeedMove &&
             session.game->turn == Color::Red && session.game->dice == 4 && rolls == 1,
             "Pausing before selection lost the turn");
@@ -191,7 +258,7 @@ void testPausedSelection() {
     // Try moving the other eligible piece, then try moving R5 backwards.
     std::istringstream beforeMove("5\nsave\n3 1 4 1\n2 2 1 2\nmenu\n");
     std::ostringstream secondOutput;
-    require(playSession(beforeMove, secondOutput, session, nextRoll, savePath) == PlayExit::BackToMenu &&
+    require(playSession(beforeMove, secondOutput, session, nextRoll, savePath, unexpectedAiMove) == PlayExit::BackToMenu &&
             session.selectedPiece == 5 && session.game->turn == Color::Red &&
             session.game->phase == Phase::NeedMove && session.game->dice == 4 && rolls == 1 &&
             hasPiece(session.game->board[0][2], Color::Red, 3) &&
@@ -204,12 +271,53 @@ void testPausedSelection() {
             "Save command at coordinate entry");
 
     Session restored;
-    std::istringstream resume("4\n2 2 3 3\n6\n");
+    std::istringstream resume("4\n2 2 3 3\nquit\n");
     std::ostringstream lastOutput;
-    require(runConsole(resume, lastOutput, restored, nextRoll, savePath, unexpectedLayout) == 0 && restored.game &&
+    require(runConsole(resume, lastOutput, restored, nextRoll, savePath, unexpectedLayout, fixedMove({{4, 3}, {4, 2}})) == 0 && restored.game &&
+            restored.difficulty == Difficulty::Easy && lastOutput.str().find("(Difficulty: Easy)") != std::string::npos &&
             hasPiece(restored.game->board[2][2], Color::Red, 5) && !restored.selectedPiece &&
-            restored.game->turn == Color::Blue && !restored.game->dice && rolls == 1,
+            restored.game->turn == Color::Red && restored.game->dice == 4 && rolls == 3,
             "Resume should accept coordinates for R5 without another selection or roll");
+}
+
+void testFinalTurnFromSave() {
+    TempDirectory temp;
+    const auto path = temp.path / "endgame.txt";
+    for (Color human : {Color::Red, Color::Blue}) {
+        Session saved;
+        saved.human = human;
+        GameState game;
+        game.turn = Color::Red;
+        game.phase = Phase::NeedMove;
+        game.dice = 2;
+        game.board[3][3] = Piece{Color::Red, 2};
+        game.board[4][4] = Piece{Color::Blue, 6};
+        saved.game = game;
+        require(!saveSession(path, saved), "Save endgame with pending roll");
+
+        Session restored;
+        const bool humanMoves = human == Color::Red;
+        std::istringstream input(humanMoves ? "4\n2\n4 4 5 5\n6\n" : "4\n6\n");
+        std::ostringstream output;
+        const auto noRoll = []() -> int { throw std::runtime_error("Rerolled a saved or finished turn"); };
+        const AiMoveChooser chooser = humanMoves ? AiMoveChooser(unexpectedAiMove) : fixedMove({{3, 3}, {4, 4}});
+        require(runConsole(input, output, restored, noRoll, path, unexpectedLayout, chooser) == 0,
+                "Load and finish game");
+        require(restored.game && restored.game->phase == Phase::Finished && restored.game->winner == Color::Red &&
+                !restored.game->dice && hasPiece(restored.game->board[4][4], Color::Red, 2),
+                "Winning move must commit and end the game");
+        const auto text = output.str();
+        const auto capture = text.find("Captured B6");
+        const auto finalBoard = text.find("y\\x", capture);
+        const auto winner = text.find("Red wins!", finalBoard);
+        require(capture != std::string::npos && finalBoard != std::string::npos &&
+                winner != std::string::npos && text.find("Einstein Chess", winner) != std::string::npos,
+                "Display capture, final board, winner and menu in order");
+        if (!humanMoves) {
+            require(text.find("Computer rolled 2: R2 (4,4) -> (5,5)") < capture,
+                    "Computer should report the saved roll and winning move");
+        }
+    }
 }
 
 void testQuitDuringTurn() {
@@ -221,7 +329,7 @@ void testQuitDuringTurn() {
             if (!eof) commands += "quit\n6\n";
             std::istringstream input(commands);
             std::ostringstream output;
-            require(playSession(input, output, session, [] { return 2; }, {}) == PlayExit::QuitProgram,
+            require(playSession(input, output, session, [] { return 2; }, {}, unexpectedAiMove) == PlayExit::QuitProgram,
                     "Quit or EOF during a turn should exit the program");
             require(session.game->phase == Phase::NeedMove && session.game->dice == 2 &&
                     session.selectedPiece == (selected ? std::optional<int>{2} : std::nullopt),
@@ -335,12 +443,15 @@ void testHumanTurn() {
 int main() {
     try {
         testInput();
+        testColorPrompt();
+        testDifficultyPrompt();
         testMenu();
         testLayoutInput();
         testLayoutFromMenu(false);
         testLayoutFromMenu(true);
         testCancelNewLayout();
         testPausedSelection();
+        testFinalTurnFromSave();
         testQuitDuringTurn();
         testValidation();
         testCapturesAndWins();

@@ -75,16 +75,32 @@ void renderBoard(std::ostream& output, const Board& board) {
     }
 }
 
-std::optional<Color> promptHumanColor(std::istream& input, std::ostream& output) {
+std::variant<Color, PlayExit> promptHumanColor(std::istream& input, std::ostream& output) {
     std::string line;
     while (true) {
-        output << "Choose your color (1 for Red, 2 for Blue): ";
-        if (!std::getline(input, line)) {
-            return std::nullopt;
+        output << "Choose your color (1 for Red, 2 for Blue, menu / quit): ";
+        if (!std::getline(input, line) || line == "quit") {
+            return PlayExit::QuitProgram;
         }
         if (line == "1") return Color::Red;
         if (line == "2") return Color::Blue;
+        if (line == "menu") return PlayExit::BackToMenu;
         output << "Invalid input. Please enter 1 or 2.\n";
+    }
+}
+
+std::variant<Difficulty, PlayExit> promptDifficulty(std::istream& input, std::ostream& output) {
+    std::string line;
+    while (true) {
+        output << "Choose difficulty (1 Easy, 2 Normal, 3 Hard; Enter for Normal, menu / quit): ";
+        if (!std::getline(input, line) || line == "quit") {
+            return PlayExit::QuitProgram;
+        }
+        if (line == "1") return Difficulty::Easy;
+        if (line == "2" || line.empty()) return Difficulty::Normal;
+        if (line == "3") return Difficulty::Hard;
+        if (line == "menu") return PlayExit::BackToMenu;
+        output << "Invalid input. Please enter 1, 2 or 3.\n";
     }
 }
 
@@ -116,7 +132,7 @@ std::variant<Layout, PlayExit> promptLayout(std::istream& input,
     }
 }
 
-void showTurn(std::ostream& output, Session& session) {
+void showTurn(std::ostream& output, const Session& session) {
     if (!session.game) {
         output << "No game in progress.\n";
         return;
@@ -124,7 +140,8 @@ void showTurn(std::ostream& output, Session& session) {
     const Color turn = session.game->turn;
     const bool humanToMove = (turn == session.human);
     output << (humanToMove ? "Your turn" : "AI's turn") << " (" 
-           << (turn == Color::Red ? "Red" : "Blue") << ")\n";
+           << colorName(turn) << ")"
+           << " | Difficulty: " << difficultyName(session.difficulty) << '\n';
 }
 
 std::variant<int, PlayExit> promptPieceNumber(std::istream& input,
@@ -210,6 +227,7 @@ std::optional<MenuAction> promptMainMenu(std::istream& input, std::ostream& outp
 
 void printHelp(std::ostream& output) {
     output << "\nHow to play\n"
+           << "At setup, choose 1 Easy, 2 Normal (default), or 3 Hard.\n"
            << "Red moves first. Each turn uses one roll of a six-sided dice.\n"
            << "If your matching piece is on the board, you must move it.\n"
            << "Otherwise, choose the nearest lower or higher remaining number.\n"
@@ -220,7 +238,7 @@ void printHelp(std::ostream& output) {
            << "Blue moves one square left, up, or diagonally up-left.\n"
            << "A move captures any piece on the destination square, including your own.\n"
            << "Win by reaching the opposite corner or capturing the last enemy piece.\n"
-           << "At either prompt, type menu to pause or quit to exit.\n"
+           << "At the piece or coordinate prompt, type menu to pause, save to save, or quit to exit.\n"
            << "At setup, type random to shuffle your six pieces.\n"
            << "Choose Continue game to resume with the same roll and selected piece.\n";
 }
@@ -229,126 +247,148 @@ PlayExit playSession(std::istream& input,
                      std::ostream& output,
                      Session& session,
                      const std::function<int()>& nextRoll,
-                     const std::filesystem::path& savePath) {
+                     const std::filesystem::path& savePath,
+                     const AiMoveChooser& chooseAiMove) {
     if (!session.game) {
         output << "No game in progress.\n";
         return PlayExit::BackToMenu;
     }
 
-    const GameState& game = *session.game;
-    renderBoard(output, game.board);
-    if (game.phase == Phase::Finished) {
-        if (game.winner) {
-            output << (*game.winner == Color::Red ? "Red" : "Blue") << " wins!\n";
-        }
-        return PlayExit::BackToMenu;
-    }
-
-    showTurn(output, session);
-    if (game.turn != session.human) {
-        output << "Computer move is not available yet. Returning to menu.\n";
-        return PlayExit::BackToMenu;
-    }
-    const auto dice = rollIfNeeded(session, nextRoll);
-    if (!dice) {
-        output << "No active roll for this turn.\n";
-        return PlayExit::BackToMenu;
-    }
-
-    const auto candidates = getSelectablePieces(game.board, game.turn, *dice);
-    if (candidates.empty()) {
-        output << "No selectable piece in an active game.\n";
-        return PlayExit::BackToMenu;
-    }
-
-    output << "Dice: " << *dice << "\nAvailable:";
-    for (int number : candidates) output << ' ' << number;
-    output << '\n';
-
-    if (!session.selectedPiece) {
-        const auto choice = promptPieceNumber(input, output, candidates, 
-            [&] { saveAndReport(output, savePath, session); }
-        );
-        if (const auto* exit = std::get_if<PlayExit>(&choice)) {
-            return *exit;
-        }
-        session.selectedPiece = std::get<int>(choice);
-    }
-
-    const int selected = *session.selectedPiece;
-    const char prefix = (game.turn == Color::Red ? 'R' : 'B');
-    output << "Selected piece: " << prefix << selected << '\n';
-
-    std::string line;
     while (true) {
-        output << "Enter x1 y1 x2 y2 (menu / save / quit): ";
-        if (!std::getline(input, line)) return PlayExit::QuitProgram;
-        if (line == "menu") return PlayExit::BackToMenu;
-        if (line == "quit") return PlayExit::QuitProgram;
-        if (line == "save") {
-            saveAndReport(output, savePath, session);
+        const GameState& game = *session.game;
+        renderBoard(output, game.board);
+        if (game.phase == Phase::Finished) {
+            if (game.winner) {
+                output << colorName(*game.winner) << " wins!\n";
+            }
+            return PlayExit::BackToMenu;
+        }
+
+        showTurn(output, session);
+        if (game.turn != session.human) {
+            const auto result = playAiTurn(session, nextRoll, chooseAiMove);
+            if (const auto* error = std::get_if<std::string>(&result)) {
+                output << "AI turn failed: " << *error << '\n';
+                return PlayExit::BackToMenu;
+            }
+
+            const auto& turn = std::get<AiTurnApplied>(result);
+            const char prefix = (turn.movedPiece.color == Color::Red ? 'R' : 'B');
+
+            output << "Computer rolled " << turn.dice << ": "
+                   << prefix << turn.movedPiece.number
+                   << " (" << turn.move.from.x + 1 << ',' << turn.move.from.y + 1 << ")"
+                   << " -> (" << turn.move.to.x + 1 << ',' << turn.move.to.y + 1 << ")\n";
+
+            if (turn.applied.captured) {
+                const Piece captured = *turn.applied.captured;
+                output << "Captured " << (captured.color == Color::Red ? 'R' : 'B') << captured.number << '\n';
+            }
             continue;
         }
-
-        const auto parsed = parseMove(line);
-        if (const auto* error = std::get_if<std::string>(&parsed)) {
-            output << *error << '\n';
-            continue;
+        const auto dice = rollIfNeeded(session, nextRoll);
+        if (!dice) {
+            output << "No active roll for this turn.\n";
+            return PlayExit::BackToMenu;
         }
 
-        const Move move = std::get<Move>(parsed);
-        const auto& origin = game.board[move.from.y][move.from.x];
-        if (origin && origin->color == session.human && origin->number != selected) {
-            output << "Choose the starting square of " << prefix << selected << ".\n";
-            continue;
+        const auto candidates = getSelectablePieces(game.board, game.turn, *dice);
+        if (candidates.empty()) {
+            output << "No selectable piece in an active game.\n";
+            return PlayExit::BackToMenu;
         }
 
-        const auto result = submitHumanMove(session, move);
-        if (const auto* error = std::get_if<std::string>(&result)) {
-            output << *error << '\n';
-            continue;
+        output << "Dice: " << *dice << "\nAvailable:";
+        for (int number : candidates) output << ' ' << number;
+        output << '\n';
+
+        if (!session.selectedPiece) {
+            const auto choice = promptPieceNumber(input, output, candidates,
+                [&] { saveAndReport(output, savePath, session); }
+            );
+            if (const auto* exit = std::get_if<PlayExit>(&choice)) {
+                return *exit;
+            }
+            session.selectedPiece = std::get<int>(choice);
         }
 
-        const auto& applied = std::get<AppliedMove>(result);
-        if (applied.captured) {
-            const Piece piece = *applied.captured;
-            output << "Captured " << (piece.color == Color::Red ? 'R' : 'B')
-                   << piece.number << '\n';
-        }
+        const int selected = *session.selectedPiece;
+        const char prefix = (game.turn == Color::Red ? 'R' : 'B');
+        output << "Selected piece: " << prefix << selected << '\n';
 
-        renderBoard(output, session.game->board);
-        if (session.game->winner) {
-            output << (*session.game->winner == Color::Red ? "Red" : "Blue")
-                   << " wins!\n";
-        } else {
-            showTurn(output, session);
-            output << "Computer move is not available yet. Returning to menu.\n";
+        std::string line;
+        while (true) {
+            output << "Enter x1 y1 x2 y2 (menu / save / quit): ";
+            if (!std::getline(input, line)) return PlayExit::QuitProgram;
+            if (line == "menu") return PlayExit::BackToMenu;
+            if (line == "quit") return PlayExit::QuitProgram;
+            if (line == "save") {
+                saveAndReport(output, savePath, session);
+                continue;
+            }
+
+            const auto parsed = parseMove(line);
+            if (const auto* error = std::get_if<std::string>(&parsed)) {
+                output << *error << '\n';
+                continue;
+            }
+
+            const Move move = std::get<Move>(parsed);
+            const auto& origin = game.board[move.from.y][move.from.x];
+            if (origin && origin->color == session.human && origin->number != selected) {
+                output << "Choose the starting square of " << prefix << selected << ".\n";
+                continue;
+            }
+
+            const auto result = submitHumanMove(session, move);
+            if (const auto* error = std::get_if<std::string>(&result)) {
+                output << *error << '\n';
+                continue;
+            }
+
+            const auto& applied = std::get<AppliedMove>(result);
+            if (applied.captured) {
+                const Piece captured = *applied.captured;
+                output << "Captured " << (captured.color == Color::Red ? 'R' : 'B') << captured.number << '\n';
+            }
+
+            break;
         }
-        return PlayExit::BackToMenu;
     }
 }
 
 int runConsole(std::istream& input, std::ostream& output, Session& session, 
                const std::function<int()>& nextRoll,
                const std::filesystem::path& savePath,
-               const std::function<Layout()>& nextLayout) {
+               const std::function<Layout()>& nextLayout,
+               const AiMoveChooser& chooseAiMove) {
     while (const auto action = promptMainMenu(input, output)) {
         switch (*action) {
             case MenuAction::NewGame: {
-                const auto human = promptHumanColor(input, output);
-                if (!human) return 0;
+                const auto colorChoice = promptHumanColor(input, output);
+                if (const auto* exit = std::get_if<PlayExit>(&colorChoice)) {
+                    if (*exit == PlayExit::QuitProgram) return 0;
+                    continue;
+                }
+                const Color human = std::get<Color>(colorChoice);
+                const auto difficultyChoice = promptDifficulty(input, output);
+                if (const auto* exit = std::get_if<PlayExit>(&difficultyChoice)) {
+                    if (*exit == PlayExit::QuitProgram) return 0;
+                    continue;
+                }
+                const Difficulty difficulty = std::get<Difficulty>(difficultyChoice);
 
-                const auto choice = promptLayout(input, output, *human, nextLayout);
+                const auto choice = promptLayout(input, output, human, nextLayout);
                 if (const auto* exit = std::get_if<PlayExit>(&choice)) {
                     if (*exit == PlayExit::QuitProgram) return 0;
                     continue;
                 }
 
                 const Layout& humanLayout = std::get<Layout>(choice);
-                const Layout& redLayout  = (*human == Color::Red)  ? humanLayout : orderedLayout;
-                const Layout& blueLayout = (*human == Color::Blue) ? humanLayout : orderedLayout;
+                const Layout& redLayout  = (human == Color::Red)  ? humanLayout : orderedLayout;
+                const Layout& blueLayout = (human == Color::Blue) ? humanLayout : orderedLayout;
 
-                if (!startNewGame(session, *human, redLayout, blueLayout)) {
+                if (!startNewGame(session, human, redLayout, blueLayout, difficulty)) {
                     output << "Cannot start new game: the layout is invalid.\n";
                     continue;
                 }
@@ -359,6 +399,7 @@ int runConsole(std::istream& input, std::ostream& output, Session& session,
                 } else {
                     output << "You: Blue (B)    AI: Red (R)\n";
                 }
+                output << "Difficulty: " << difficultyName(session.difficulty) << "\n";
                 break;
             }
             case MenuAction::ContinueGame: {
@@ -383,7 +424,8 @@ int runConsole(std::istream& input, std::ostream& output, Session& session,
                     continue;
                 }
                 session = std::get<Session>(result);
-                output << "Game loaded from " << savePath << '\n';
+                output << "Game loaded from " << savePath
+                       << " (Difficulty: " << difficultyName(session.difficulty) << ")\n";
                 break;
             }
             case MenuAction::Help:
@@ -392,7 +434,7 @@ int runConsole(std::istream& input, std::ostream& output, Session& session,
             case MenuAction::Quit:
                 return 0;
         }
-        if (playSession(input, output, session, nextRoll, savePath) == PlayExit::QuitProgram) {
+        if (playSession(input, output, session, nextRoll, savePath, chooseAiMove) == PlayExit::QuitProgram) {
             return 0;
         }
     }
