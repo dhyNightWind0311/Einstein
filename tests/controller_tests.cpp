@@ -3,6 +3,7 @@
 #include "einstein/rules.h"
 
 #include <iostream>
+#include <vector>
 
 namespace {
 bool testAiTurn() {
@@ -30,7 +31,8 @@ bool testAiTurn() {
 
     const auto result = playAiTurn(session, nextRoll, choose);
     const auto* turn = std::get_if<AiTurnApplied>(&result);
-    if (!turn || choices != 1 || rolls != 1 || turn->dice != 2 || turn->movedPiece.number != 2 ||
+    if (!turn || choices != 1 || rolls != 1 || turn->dice != 2 || turn->candidates != std::vector<int>{2} ||
+        turn->movedPiece.number != 2 ||
         turn->movedPiece.color != Color::Red || !turn->applied.captured ||
         turn->applied.captured->number != 3 || session.game->board[0][1] ||
         !session.game->board[0][2] || session.game->board[0][2]->number != 2 ||

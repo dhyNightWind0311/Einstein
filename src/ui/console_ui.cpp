@@ -275,6 +275,9 @@ PlayExit playSession(std::istream& input,
             const auto& turn = std::get<AiTurnApplied>(result);
             const char prefix = (turn.movedPiece.color == Color::Red ? 'R' : 'B');
 
+            output << "Available:";
+            for (int number : turn.candidates) output << ' ' << number;
+            output << '\n';
             output << "Computer rolled " << turn.dice << ": "
                    << prefix << turn.movedPiece.number
                    << " (" << turn.move.from.x + 1 << ',' << turn.move.from.y + 1 << ")"
@@ -385,20 +388,24 @@ int runConsole(std::istream& input, std::ostream& output, Session& session,
                 }
 
                 const Layout& humanLayout = std::get<Layout>(choice);
-                const Layout& redLayout  = (human == Color::Red)  ? humanLayout : orderedLayout;
-                const Layout& blueLayout = (human == Color::Blue) ? humanLayout : orderedLayout;
+                const Layout aiLayout = nextLayout();
+                const Layout& redLayout  = (human == Color::Red)  ? humanLayout : aiLayout;
+                const Layout& blueLayout = (human == Color::Blue) ? humanLayout : aiLayout;
 
                 if (!startNewGame(session, human, redLayout, blueLayout, difficulty)) {
                     output << "Cannot start new game: the layout is invalid.\n";
                     continue;
                 }
-
-                output << "\nNew game. Computer layout: 1 2 3 4 5 6.\n";
+                
+                output << "\nNew game. Computer layout (random):";
+                for (int number : aiLayout) output << ' ' << number;
+                output << '\n';
                 if (session.human == Color::Red) {
                     output << "You: Red (R)    AI: Blue (B)\n";
                 } else {
                     output << "You: Blue (B)    AI: Red (R)\n";
                 }
+                output << "First move: Red (" << (session.human == Color::Red ? "You" : "AI") << ")\n";
                 output << "Difficulty: " << difficultyName(session.difficulty) << "\n";
                 break;
             }

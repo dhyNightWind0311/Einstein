@@ -105,7 +105,10 @@ void testMenu() {
         "2 1 3 2\n"     // Move the previously selected piece.
         "menu\n5\n6\n1\n");
     std::ostringstream playOutput;
-    require(runConsole(play, playOutput, session, nextRoll, {}, unexpectedLayout, fixedMove({{3, 4}, {3, 3}})) == 0, "Menu quit");
+    int layoutCalls = 0;
+    const auto nextLayout = [&] { ++layoutCalls; return orderedLayout; };
+    require(runConsole(play, playOutput, session, nextRoll, {}, nextLayout, fixedMove({{3, 4}, {3, 3}})) == 0, "Menu quit");
+    require(layoutCalls == 1, "Default setup should request only the computer layout");
     require(session.game && rolls == 3 && session.game->turn == Color::Red &&
             hasPiece(session.game->board[3][3], Color::Blue, 2) && !session.game->board[4][3] &&
             session.game->phase == Phase::NeedMove && session.game->dice == 2 && !session.selectedPiece &&
@@ -141,6 +144,7 @@ void testLayoutInput() {
 
 void testLayoutFromMenu(bool random) {
     const Layout custom{2, 3, 4, 5, 6, 1};
+    const Layout computer{1, 2, 4, 3, 6, 5};
     const Position redSquares[] = {{0, 0}, {1, 0}, {2, 0}, {0, 1}, {1, 1}, {0, 2}};
     const Position blueSquares[] = {{4, 4}, {3, 4}, {2, 4}, {4, 3}, {3, 3}, {4, 2}};
     for (Color human : {Color::Red, Color::Blue}) {
@@ -150,7 +154,8 @@ void testLayoutFromMenu(bool random) {
         int layoutCalls = 0;
         const auto nextLayout = [&] {
             ++layoutCalls;
-            return custom;
+            if (random && layoutCalls == 1) return custom;
+            return computer;
         };
         std::string commands = red ? "1\n1\n" : "1\n2\n";
         commands += "3\n";
@@ -162,9 +167,9 @@ void testLayoutFromMenu(bool random) {
         const auto checkLayout = [&](const Board& board) {
             for (std::size_t i = 0; i < custom.size(); ++i) {
                 require(hasPiece(board[redSquares[i].y][redSquares[i].x],
-                                 Color::Red, red ? custom[i] : orderedLayout[i]), "Red layout order");
+                                 Color::Red, red ? custom[i] : computer[i]), "Red layout order");
                 require(hasPiece(board[blueSquares[i].y][blueSquares[i].x],
-                                 Color::Blue, red ? orderedLayout[i] : custom[i]), "Blue layout order");
+                                 Color::Blue, red ? computer[i] : custom[i]), "Blue layout order");
             }
         };
         int aiCalls = 0;
@@ -176,13 +181,16 @@ void testLayoutFromMenu(bool random) {
             return Move{{1, 0}, {2, 1}};
         };
         require(runConsole(input, output, session, nextRoll, {}, nextLayout, opening) == 0 &&
-                layoutCalls == (random ? 1 : 0) &&
+                layoutCalls == (random ? 2 : 1) &&
                 session.game && session.human == human && session.difficulty == Difficulty::Hard &&
                 session.game->turn == human && session.game->phase == Phase::NeedMove &&
                 aiCalls == (red ? 0 : 1) && rolls == (red ? 1 : 2), "Custom layout and red first turn");
         const std::string sides = red ? "You: Red (R)    AI: Blue (B)" : "You: Blue (B)    AI: Red (R)";
-        require(output.str().find(sides + "\nDifficulty: Hard\n") != std::string::npos,
-                "New-game summary should show the difficulty immediately after the sides");
+        const std::string firstMove = red ? "First move: Red (You)" : "First move: Red (AI)";
+        require(output.str().find("Computer layout (random): 1 2 4 3 6 5\n") != std::string::npos,
+                "New-game summary should show the actual computer layout");
+        require(output.str().find(sides + "\n" + firstMove + "\nDifficulty: Hard\n") != std::string::npos,
+                "New-game summary should show the sides, first mover, and difficulty");
         if (red) checkLayout(session.game->board);
         else require(!session.game->board[0][1] && hasPiece(session.game->board[1][2], Color::Red, 2),
                      "Red computer must move before the blue prompt");
@@ -200,12 +208,15 @@ void testCancelNewLayout() {
         "1\nmenu\n"
         "1\n2\nmenu\n"
         "1\n2\n1\n1 1 3 4 5 6\nmenu\n6\n");
-    require(runConsole(cancel, output, session, nextRoll, {}, unexpectedLayout, unexpectedAiMove) == 0 &&
+    int layoutCalls = 0;
+    const auto nextLayout = [&] { ++layoutCalls; return orderedLayout; };
+    require(runConsole(cancel, output, session, nextRoll, {}, nextLayout, unexpectedAiMove) == 0 &&
             session.game && session.human == Color::Red && session.game->turn == Color::Red &&
             session.game->phase == Phase::NeedMove && session.game->dice == 2 && rolls == 1 &&
             session.difficulty == Difficulty::Hard && session.selectedPiece == 2 &&
             hasPiece(session.game->board[0][0], Color::Red, 2),
             "Cancelling a new game setup replaced the paused turn");
+    require(layoutCalls == 1, "Only the completed setup should request a computer layout");
     std::istringstream resume("2\n1 1 2 2\nquit\n");
     require(runConsole(resume, output, session, nextRoll, {}, unexpectedLayout, fixedMove({{3, 4}, {3, 3}})) == 0 &&
             rolls == 3 && session.game && session.game->turn == Color::Red && !session.selectedPiece &&
@@ -318,6 +329,29 @@ void testFinalTurnFromSave() {
                     "Computer should report the saved roll and winning move");
         }
     }
+}
+
+void testComputerCandidatesBeforeCapture() {
+    Session session;
+    session.human = Color::Blue;
+    auto& game = session.game.emplace();
+    game.turn = Color::Red;
+    game.phase = Phase::NeedMove;
+    game.dice = 4;
+    game.board[1][1] = Piece{Color::Red, 3};
+    game.board[1][2] = Piece{Color::Red, 6};
+    game.board[4][4] = Piece{Color::Blue, 1};
+
+    int rolls = 0;
+    const auto nextRoll = [&] { ++rolls; return 1; };
+    std::istringstream input("menu\n");
+    std::ostringstream output;
+    const auto exit = playSession(input, output, session, nextRoll, {}, fixedMove({{1, 1}, {2, 1}}));
+    require(exit == PlayExit::BackToMenu && rolls == 1 && session.game->turn == Color::Blue &&
+            session.game->dice == 1 && hasPiece(session.game->board[1][2], Color::Red, 3),
+            "The computer should use its pending 4, capture R6 and roll only for the next turn");
+    require(output.str().find("Available: 3 6\nComputer rolled 4: R3 (2,2) -> (3,2)\nCaptured R6") != std::string::npos,
+            "Computer output should include both original candidates even after one is captured");
 }
 
 void testQuitDuringTurn() {
@@ -452,6 +486,7 @@ int main() {
         testCancelNewLayout();
         testPausedSelection();
         testFinalTurnFromSave();
+        testComputerCandidatesBeforeCapture();
         testQuitDuringTurn();
         testValidation();
         testCapturesAndWins();

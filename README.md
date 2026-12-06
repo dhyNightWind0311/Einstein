@@ -64,3 +64,5 @@ cmake -S . -B build/debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DEINSTEIN_BUILD_BOT
 cmake --build build/debug --target judger
 printf '%s\n' '{"log":[]}' | ./build/debug/judger
 ```
+
+用课程裁判验证布阵和判罚、运行两方 Bot 自对弈或重放本地对局，见 [Botzone 联调说明](adapters/botzone/README.md#用课程裁判跑整盘)。

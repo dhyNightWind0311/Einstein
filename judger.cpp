@@ -1,11 +1,11 @@
+#include "jsoncpp/json.h"
+#include <chrono>
+#include <cstdint>
+#include <cstring>
+#include <ctime>
 #include <iostream>
 #include <string>
 #include <vector>
-#include <cstring>
-#include <cstdint>
-#include <ctime>
-#include <chrono>
-#include "jsoncpp/json.h"
 using namespace std;
 
 // ================= EinStein würfelt nicht! 爱因斯坦棋裁判 =================
@@ -29,33 +29,27 @@ const int BLUE = 1;
 const int EMPTY = 0;
 
 const int RED_REGION[6][2] = {
-    {0,0}, {0,1}, {0,2}, {1,0}, {1,1}, {2,0}
-};
+    {0, 0}, {0, 1}, {0, 2}, {1, 0}, {1, 1}, {2, 0}};
 const int BLUE_REGION[6][2] = {
-    {4,4}, {4,3}, {4,2}, {3,4}, {3,3}, {2,4}
-};
+    {4, 4}, {4, 3}, {4, 2}, {3, 4}, {3, 3}, {2, 4}};
 
 int board[N][N];
 
-bool inBoard(int row, int col)
-{
+bool inBoard(int row, int col) {
     return row >= 0 && row < N && col >= 0 && col < N;
 }
 
-int colorOf(int piece)
-{
+int colorOf(int piece) {
     if (piece > 0) return RED;
     if (piece < 0) return BLUE;
     return -1;
 }
 
-int numberOf(int piece)
-{
+int numberOf(int piece) {
     return piece >= 0 ? piece : -piece;
 }
 
-bool decodeLayout(int code, int permutation[6])
-{
+bool decodeLayout(int code, int permutation[6]) {
     if (code < 0 || code >= 720) return false;
     const int factorial[6] = {120, 24, 6, 2, 1, 1};
     int available[6] = {1, 2, 3, 4, 5, 6};
@@ -73,8 +67,7 @@ bool decodeLayout(int code, int permutation[6])
     return true;
 }
 
-int encodeLayout(const int permutation[6])
-{
+int encodeLayout(const int permutation[6]) {
     const int factorial[6] = {120, 24, 6, 2, 1, 1};
     int available[6] = {1, 2, 3, 4, 5, 6};
     int count = 6;
@@ -82,7 +75,8 @@ int encodeLayout(const int permutation[6])
 
     for (int index = 0; index < 6; ++index) {
         int selected = 0;
-        while (selected < count && available[selected] != permutation[index]) ++selected;
+        while (selected < count && available[selected] != permutation[index])
+            ++selected;
         if (selected == count) return -1;
         code += selected * factorial[index];
         for (int move = selected; move + 1 < count; ++move)
@@ -92,16 +86,14 @@ int encodeLayout(const int permutation[6])
     return code;
 }
 
-void placeLayout(int color, const int permutation[6])
-{
+void placeLayout(int color, const int permutation[6]) {
     const int (*region)[2] = color == RED ? RED_REGION : BLUE_REGION;
     int sign = color == RED ? 1 : -1;
     for (int index = 0; index < 6; ++index)
         board[region[index][0]][region[index][1]] = sign * permutation[index];
 }
 
-bool parseObject(const Json::Value &value, Json::Reader &reader, Json::Value &object)
-{
+bool parseObject(const Json::Value &value, Json::Reader &reader, Json::Value &object) {
     if (value.isObject()) {
         object = value;
         return true;
@@ -112,8 +104,7 @@ bool parseObject(const Json::Value &value, Json::Reader &reader, Json::Value &ob
 }
 
 bool readResponse(const Json::Value &frame, const string &playerKey,
-                  Json::Reader &reader, Json::Value &response)
-{
+                  Json::Reader &reader, Json::Value &response) {
     if (!frame.isObject() || !frame[playerKey].isObject()) return false;
     const Json::Value &player = frame[playerKey];
     if (player.isMember("response"))
@@ -124,8 +115,7 @@ bool readResponse(const Json::Value &frame, const string &playerKey,
 }
 
 bool readLayout(const Json::Value &frame, const string &playerKey,
-                Json::Reader &reader, int permutation[6])
-{
+                Json::Reader &reader, int permutation[6]) {
     Json::Value response;
     if (!readResponse(frame, playerKey, reader, response)) return false;
 
@@ -145,8 +135,7 @@ bool readLayout(const Json::Value &frame, const string &playerKey,
     return true;
 }
 
-bool findPiece(int color, int number, int &row, int &col)
-{
+bool findPiece(int color, int number, int &row, int &col) {
     for (int currentRow = 0; currentRow < N; ++currentRow)
         for (int currentCol = 0; currentCol < N; ++currentCol) {
             int piece = board[currentRow][currentCol];
@@ -159,8 +148,7 @@ bool findPiece(int color, int number, int &row, int &col)
     return false;
 }
 
-vector<int> allowedNumbers(int color, int dice)
-{
+vector<int> allowedNumbers(int color, int dice) {
     vector<int> result;
     int row, col;
     if (findPiece(color, dice, row, col)) {
@@ -181,16 +169,14 @@ vector<int> allowedNumbers(int color, int dice)
     return result;
 }
 
-bool numberAllowed(int color, int dice, int number)
-{
+bool numberAllowed(int color, int dice, int number) {
     vector<int> allowed = allowedNumbers(color, dice);
     for (size_t index = 0; index < allowed.size(); ++index)
         if (allowed[index] == number) return true;
     return false;
 }
 
-bool applyMove(int color, int dice, int x0, int y0, int x1, int y1)
-{
+bool applyMove(int color, int dice, int x0, int y0, int x1, int y1) {
     if (!inBoard(x0, y0) || !inBoard(x1, y1)) return false;
     int piece = board[x0][y0];
     if (piece == EMPTY || colorOf(piece) != color) return false;
@@ -214,8 +200,7 @@ bool applyMove(int color, int dice, int x0, int y0, int x1, int y1)
     return true;
 }
 
-int countPieces(int color)
-{
+int countPieces(int color) {
     int count = 0;
     for (int row = 0; row < N; ++row)
         for (int col = 0; col < N; ++col)
@@ -224,15 +209,13 @@ int countPieces(int color)
     return count;
 }
 
-bool hasWon(int color)
-{
+bool hasWon(int color) {
     if (color == RED && board[N - 1][N - 1] > 0) return true;
     if (color == BLUE && board[0][0] < 0) return true;
     return countPieces(color == RED ? BLUE : RED) == 0;
 }
 
-int rollDice()
-{
+int rollDice() {
     uint64_t value = (uint64_t)chrono::high_resolution_clock::now().time_since_epoch().count();
     value ^= (uint64_t)clock() << 32;
     value ^= (uint64_t)(uintptr_t)&value;
@@ -242,23 +225,20 @@ int rollDice()
     return (int)(value % 6) + 1;
 }
 
-int readDice(const Json::Value &judgeFrame, const string &playerKey)
-{
+int readDice(const Json::Value &judgeFrame, const string &playerKey) {
     const Json::Value &dice = judgeFrame["output"]["content"][playerKey]["dice"];
     if (!dice.isInt()) return 0;
     int value = dice.asInt();
     return value >= 1 && value <= 6 ? value : 0;
 }
 
-void writeBoard(Json::Value &request)
-{
+void writeBoard(Json::Value &request) {
     for (int row = 0; row < N; ++row)
         for (int col = 0; col < N; ++col)
             request["board"][row][col] = board[row][col];
 }
 
-void writeLayoutRequest(Json::Value &content, const string &playerKey, int color)
-{
+void writeLayoutRequest(Json::Value &content, const string &playerKey, int color) {
     Json::Value &request = content[playerKey];
     request["phase"] = "layout";
     request["color"] = color;
@@ -271,8 +251,7 @@ void writeLayoutRequest(Json::Value &content, const string &playerKey, int color
 
 void writeMoveRequest(Json::Value &content, int color, int dice,
                       int redCode, int blueCode,
-                      int lastX0, int lastY0, int lastX1, int lastY1)
-{
+                      int lastX0, int lastY0, int lastX1, int lastY1) {
     string playerKey = color == RED ? "0" : "1";
     Json::Value &request = content[playerKey];
     request["phase"] = "move";
@@ -289,8 +268,7 @@ void writeMoveRequest(Json::Value &content, int color, int dice,
 }
 
 void writeInitialDisplay(Json::Value &display,
-                         const int redLayout[6], const int blueLayout[6])
-{
+                         const int redLayout[6], const int blueLayout[6]) {
     display["action"] = "INIT";
     for (int index = 0; index < 6; ++index) {
         display["red_layout"][index] = redLayout[index];
@@ -302,8 +280,7 @@ void writeInitialDisplay(Json::Value &display,
     }
 }
 
-void finishInvalid(Json::Value &output, int loser, const string &error)
-{
+void finishInvalid(Json::Value &output, int loser, const string &error) {
     int winner = loser == RED ? BLUE : RED;
     output["command"] = "finish";
     output["display"]["err"] = error;
@@ -312,8 +289,7 @@ void finishInvalid(Json::Value &output, int loser, const string &error)
     output["content"][winner == RED ? "0" : "1"] = 2;
 }
 
-int main()
-{
+int main() {
     string inputLine;
     getline(cin, inputLine);
 
@@ -385,7 +361,8 @@ int main()
                 string verdict = logs[logIndex][playerKey]["verdict"].asString();
                 finishInvalid(output, color,
                               verdict.empty() || verdict == "OK"
-                              ? "INVALID_INPUT" : "INVALID_INPUT_VERDICT_" + verdict);
+                                  ? "INVALID_INPUT"
+                                  : "INVALID_INPUT_VERDICT_" + verdict);
                 Json::FastWriter writer;
                 cout << writer.write(output);
             }

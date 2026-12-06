@@ -119,5 +119,59 @@ int main() {
         std::cerr << "A side with no pieces should have no candidates\n";
         return 1;
     }
+
+    const auto checkLegalMovesMatchValidate = [](const GameState& state) {
+        const auto generated = generateLegalMoves(state);
+        std::vector<Move> validated;
+        for (int fy = 0; fy < boardSize; ++fy) {
+            for (int fx = 0; fx < boardSize; ++fx) {
+                for (int ty = 0; ty < boardSize; ++ty) {
+                    for (int tx = 0; tx < boardSize; ++tx) {
+                        const Move candidate{{fx, fy}, {tx, ty}};
+                        if (!validateMove(state, candidate)) {
+                            validated.push_back(candidate);
+                        }
+                    }
+                }
+            }
+        }
+        if (generated.size() != validated.size()) return false;
+        for (const Move& move : generated) {
+            const auto match = [&](const Move& other) {
+                return other.from.x == move.from.x && other.from.y == move.from.y &&
+                       other.to.x == move.to.x && other.to.y == move.to.y;
+            };
+            if (std::count_if(generated.begin(), generated.end(), match) != 1 ||
+                std::find_if(validated.begin(), validated.end(), match) == validated.end()) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    GameState edgeState;
+    edgeState.board[2][4] = Piece{Color::Red, 1};
+    edgeState.board[4][2] = Piece{Color::Red, 3};
+    edgeState.board[1][1] = Piece{Color::Red, 6};
+    edgeState.board[0][2] = Piece{Color::Blue, 2};
+    edgeState.board[2][0] = Piece{Color::Blue, 5};
+    for (const Board& b : {*board, edgeState.board}) {
+        for (Color turn : {Color::Red, Color::Blue}) {
+            for (Phase phase : {Phase::NeedRoll, Phase::NeedMove, Phase::Finished}) {
+                for (int dice : {0, 1, 2, 4, 6, 7}) {
+                    GameState s;
+                    s.board = b;
+                    s.turn = turn;
+                    s.phase = phase;
+                    if (dice >= 1 && dice <= 6) s.dice = dice;
+                    else if (phase == Phase::NeedMove) s.dice = dice;
+                    if (!checkLegalMovesMatchValidate(s)) {
+                        std::cerr << "generateLegalMoves diverged from validateMove\n";
+                        return 1;
+                    }
+                }
+            }
+        }
+    }
     return 0;
 }

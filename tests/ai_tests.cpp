@@ -2,8 +2,10 @@
 #include "einstein/evaluation.h"
 #include "einstein/rules.h"
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 namespace {
@@ -11,6 +13,30 @@ using namespace einstein;
 
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
+}
+
+void testBotzoneAiConfig() {
+    const auto config = makeBotzoneAiConfig();
+    require(config.strategy == AiStrategy::IterativeExpectiminimax,
+            "Botzone should use iterative Hard search");
+    require(config.budget.maxDepth == 10 && config.budget.maxNodes == 0 &&
+            config.budget.timeLimit == std::chrono::milliseconds{600},
+            "Expected depth 10, unlimited nodes and a 600 ms Botzone search budget");
+}
+
+void testAiLayoutSelection() {
+    for (Difficulty level : {Difficulty::Easy, Difficulty::Normal}) {
+        std::mt19937 engine(42), reference(42);
+        for (int i = 0; i < 8; ++i) {
+            require(chooseAiLayout(level, engine) == sampleLayout(reference),
+                    "Easy and Normal should follow the seeded layout shuffle sequence");
+        }
+    }
+
+    std::mt19937 engine(17);
+    const Layout layout = chooseAiLayout(Difficulty::Hard, engine);
+    require(layout == orderedLayout, "Hard should use the current ordered opening template");
+    require(initializeBoard(layout, layout).has_value(), "Hard template must be legal for both colors");
 }
 
 void testEvaluation() {
@@ -81,7 +107,7 @@ void testEasyChoices() {
     require(!chooseMove(inactive, easy, engine), "No move after a win");
 }
 
-void testGreedyTiesAndRouting() {
+void testGreedyTies() {
     const auto game = twoPieceGame(Color::Red, {1, 1}, {4, 4});
     auto config = makeAiConfig(Difficulty::Easy);
     std::mt19937 engine(42);
@@ -99,26 +125,180 @@ void testGreedyTiesAndRouting() {
         const bool tied = progressWeight <= 1e-6;
         require(diagonal && right == tied && down == tied, "Only moves within tolerance should share the tie");
     }
-    for (Difficulty level : {Difficulty::Normal, Difficulty::Hard}) {
-        const auto fallback = makeAiConfig(level);
-        require(fallback.strategy == AiStrategy::RandomLegal, "Pending search difficulty should use RandomLegal");
-        std::mt19937 viaConfig(42), direct(42);
-        for (int i = 0; i < 16; ++i) {
-            const auto picked = chooseMove(game, fallback, viaConfig);
-            const auto expected = chooseRandomLegalMove(game, direct);
-            require(picked && expected && picked->to.x == expected->to.x && picked->to.y == expected->to.y,
-                    "RandomLegal routing should preserve the baseline");
-        }
+}
+
+void testRandomLegalRouting() {
+    const auto game = twoPieceGame(Color::Red, {1, 1}, {4, 4});
+    AiConfig baseline;
+    baseline.strategy = AiStrategy::RandomLegal;
+    std::mt19937 viaConfig(42), direct(42);
+    for (int i = 0; i < 16; ++i) {
+        const auto picked = chooseMove(game, baseline, viaConfig);
+        const auto expected = chooseRandomLegalMove(game, direct);
+        require(picked && expected && picked->to.x == expected->to.x && picked->to.y == expected->to.y,
+                "RandomLegal routing should preserve the baseline");
     }
+}
+
+void testNormalLookahead() {
+    auto normal = makeAiConfig(Difficulty::Normal);
+    require(normal.strategy == AiStrategy::Expectiminimax && normal.noise == 0.0,
+            "Normal should default to two-ply search without noise");
+    auto easy = makeAiConfig(Difficulty::Easy);
+    easy.weights = normal.weights = {1.0, 0.0, 0.0, 0.0, 1.60};
+    const auto game = twoPieceGame(Color::Red, {1, 1}, {3, 3});
+    std::mt19937 engine(17);
+    const auto greedy = chooseMove(game, easy, engine);
+    require(greedy && greedy->to.x == 2 && greedy->to.y == 2, "Easy should advance diagonally");
+    bool sawRight = false, sawDown = false;
+    for (int i = 0; i < 64; ++i) {
+        const auto move = chooseMove(game, normal, engine);
+        require(move && !validateMove(game, *move), "Normal must return a legal move");
+        require(move->to.x != 2 || move->to.y != 2, "Normal should avoid losing its last piece");
+        sawRight |= move->to.x == 2;
+        sawDown |= move->to.y == 2;
+    }
+    require(sawRight && sawDown, "Both equally safe moves should be eligible");
+
+    normal.noise = 0.08;
+    const auto nearGoal = twoPieceGame(Color::Blue, {1, 1}, {4, 1});
+    const auto win = chooseMove(nearGoal, normal, engine);
+    require(win && win->to.x == 0 && win->to.y == 0, "Normal should take an immediate win with noise enabled");
+    normal.noise = 0.25;
+    for (int i = 0; i < 64; ++i) {
+        const auto move = chooseMove(game, normal, engine);
+        require(move && (move->to.x != 2 || move->to.y != 2),
+                "Noise must not cause Normal to pick a guaranteed forced-loss blunder");
+    }
+    const auto finished = std::get<AppliedMove>(applyMove(nearGoal, *win)).next;
+    require(!chooseMove(finished, normal, engine), "Normal must stop after a win");
+    auto beforeRoll = game;
+    beforeRoll.phase = Phase::NeedRoll;
+    beforeRoll.dice.reset();
+    require(!chooseMove(beforeRoll, normal, engine), "Normal must wait for the actual root roll");
+}
+
+double sixFaceReference(const GameState& game, const Move& move, const EvaluationWeights& weights) {
+    auto child = std::get<AppliedMove>(applyMove(game, move)).next;
+    if (child.winner) return evaluate(child, game.turn, weights);
+
+    child.phase = Phase::NeedMove;
+    double sum = 0.0;
+    for (int face = 1; face <= 6; ++face) {
+        child.dice = face;
+        const auto replies = generateLegalMoves(child);
+        require(!replies.empty(), "Reference fixture must allow a reply on every face");
+        double lowest = std::numeric_limits<double>::infinity();
+        for (const auto& reply : replies) {
+            const auto leaf = std::get<AppliedMove>(applyMove(child, reply)).next;
+            lowest = std::min(lowest, evaluate(leaf, game.turn, weights));
+        }
+        sum += lowest;
+    }
+    return sum / 6.0;
+}
+
+void testNormalDiceWeights() {
+    const auto normal = makeAiConfig(Difficulty::Normal);
+    for (Color side : {Color::Red, Color::Blue}) {
+        // Opponent owns 1 and 5. Face groups have sizes 1, 3, 2.
+        // Equal group weighting favors the diagonal. Equal face weighting favors the horizontal move.
+        const bool red = side == Color::Red;
+        const Color enemy = red ? Color::Blue : Color::Red;
+        const Position from = red ? Position{0, 0} : Position{4, 4};
+        const Position one = red ? Position{2, 0} : Position{2, 4};
+        const Position five = red ? Position{1, 2} : Position{3, 2};
+        auto game = twoPieceGame(side, from, one);
+        game.board[one.y][one.x] = Piece{enemy, 1};
+        game.board[five.y][five.x] = Piece{enemy, 5};
+
+        std::mt19937 engine(17);
+        const auto initialEngine = engine;
+        const auto picked = chooseMove(game, normal, engine);
+        require(picked && !validateMove(game, *picked), "Normal must choose a legal weighted reply");
+        require(picked->to.y == from.y, "Normal should prefer the horizontal root move for either side");
+        const double pickedScore = sixFaceReference(game, *picked, normal.weights);
+        for (const auto& other : generateLegalMoves(game)) {
+            if (other.to.y == from.y) continue;
+            require(pickedScore > sixFaceReference(game, other, normal.weights) + 1e-6,
+                    "Grouped search must agree with the unique best move under six distinct faces");
+        }
+        require(engine == initialEngine, "A unique best move without noise needs no random draws");
+    }
+}
+void testHardDepthAndFallback() {
+    auto hard = makeAiConfig(Difficulty::Hard);
+    require(hard.strategy == AiStrategy::IterativeExpectiminimax, "Hard must use iterative search");
+    hard.budget.timeLimit = std::chrono::milliseconds{0};
+    std::mt19937 engine(17);
+
+    for (Color side : {Color::Red, Color::Blue}) {
+        const bool red = side == Color::Red;
+        const Color enemy = red ? Color::Blue : Color::Red;
+        const Position from = red ? Position{1, 1} : Position{3, 3};
+        const Position one = red ? Position{3, 0} : Position{1, 4};
+        const Position five = red ? Position{2, 1} : Position{2, 3};
+        auto game = twoPieceGame(side, from, one);
+        game.board[one.y][one.x] = Piece{enemy, 1};
+        game.board[five.y][five.x] = Piece{enemy, 5};
+
+        // Exhaustive six-face enumeration gives unique optima at depths 1, 2, 3:
+        // diagonal, horizontal capture of piece 5, diagonal again.
+        const Position diagonal{2, 2};
+        const Position expected[] = {diagonal, five, diagonal};
+        std::size_t twoLayerNodes = 0;
+        hard.budget.maxNodes = 0;
+        for (int depth = 1; depth <= 3; ++depth) {
+            hard.budget.maxDepth = depth;
+            const auto result = searchHardMove(game, hard, engine);
+            require(result.completedDepth == depth && !result.budgetExhausted,
+                    "Hard should complete the requested depth");
+            const auto target = expected[depth - 1];
+            require(result.move && !validateMove(game, *result.move) &&
+                    result.move->to.x == target.x && result.move->to.y == target.y,
+                    "Hard should choose the exhaustive optimum for this depth and color");
+            if (depth == 2) twoLayerNodes = result.nodes;
+        }
+
+        // Interrupt the second layer just before completion, after its best move was explored.
+        hard.budget.maxNodes = twoLayerNodes - 1;
+        const auto interrupted = searchHardMove(game, hard, engine);
+        require(interrupted.budgetExhausted && interrupted.nodes == hard.budget.maxNodes &&
+                interrupted.completedDepth == 1 && interrupted.move &&
+                interrupted.move->to.x == diagonal.x && interrupted.move->to.y == diagonal.y,
+                "An incomplete second layer must preserve the first layer's best move");
+        const auto routed = chooseMove(game, hard, engine);
+        require(routed && routed->to.x == diagonal.x && routed->to.y == diagonal.y,
+                "The public Hard entry must honor the node budget");
+
+        hard.budget.maxNodes = 1;
+        const auto fallback = searchHardMove(game, hard, engine);
+        require(fallback.budgetExhausted && fallback.nodes == 1 && fallback.completedDepth == 0 &&
+                fallback.move && !validateMove(game, *fallback.move),
+                "Hard needs a legal fallback before any layer completes");
+    }
+
+    const auto winning = twoPieceGame(Color::Red, {3, 3}, {0, 3});
+    const auto win = chooseMove(winning, hard, engine);
+    require(win && win->to.x == 4 && win->to.y == 4, "A tight budget must allow an immediate win");
+    const auto finished = std::get<AppliedMove>(applyMove(winning, *win)).next;
+    require(!chooseMove(finished, hard, engine), "Hard must stop after a win");
+    require(!chooseMove(GameState{}, hard, engine), "Hard must wait for the root roll");
 }
 }  // namespace
 
 int main() {
     using namespace einstein;
     try {
+        testBotzoneAiConfig();
+        testAiLayoutSelection();
         testEvaluation();
         testEasyChoices();
-        testGreedyTiesAndRouting();
+        testGreedyTies();
+        testRandomLegalRouting();
+        testNormalLookahead();
+        testNormalDiceWeights();
+        testHardDepthAndFallback();
     } catch (const std::runtime_error& error) {
         std::cerr << error.what() << '\n';
         return 1;

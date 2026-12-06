@@ -4,6 +4,7 @@
 #include "einstein/rules.h"
 
 #include <functional>
+#include <vector>
 
 
 namespace einstein {
@@ -20,6 +21,7 @@ struct AiTurnApplied {
     Piece movedPiece;
     Move move;
     AppliedMove applied;
+    std::vector<int> candidates;
 };
 
 using AiMoveChooser = std::function<std::optional<Move>(const GameState&, Difficulty)>;

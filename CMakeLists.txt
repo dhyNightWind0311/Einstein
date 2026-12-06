@@ -72,11 +72,12 @@ endif()
 
 if(EINSTEIN_BUILD_BOTZONE)
     find_package(jsoncpp CONFIG REQUIRED)
-    add_executable(einstein_botzone
-        adapters/botzone/main.cpp
-        adapters/botzone/protocol.cpp
-    )
-    target_link_libraries(einstein_botzone PRIVATE einstein_ai JsonCpp::JsonCpp)
+    add_library(einstein_botzone_protocol STATIC adapters/botzone/protocol.cpp)
+    target_include_directories(einstein_botzone_protocol PUBLIC adapters/botzone)
+    target_link_libraries(einstein_botzone_protocol PUBLIC einstein_ai JsonCpp::JsonCpp)
+
+    add_executable(einstein_botzone adapters/botzone/main.cpp)
+    target_link_libraries(einstein_botzone PRIVATE einstein_botzone_protocol)
 
     # The course judge uses <jsoncpp/json.h>; JsonCpp exports <json/json.h>.
     set(judger_include_dir "${CMAKE_CURRENT_BINARY_DIR}/judger-compat")
@@ -84,4 +85,18 @@ if(EINSTEIN_BUILD_BOTZONE)
     add_executable(judger EXCLUDE_FROM_ALL judger.cpp)
     target_include_directories(judger PRIVATE "${judger_include_dir}")
     target_link_libraries(judger PRIVATE JsonCpp::JsonCpp einstein_options)
+
+    if(BUILD_TESTING)
+        add_executable(botzone_tests tests/botzone_tests.cpp)
+        target_link_libraries(botzone_tests PRIVATE einstein_botzone_protocol)
+        add_test(NAME botzone COMMAND botzone_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+
+        find_package(Python3 3.7 COMPONENTS Interpreter)
+        if(Python3_Interpreter_FOUND)
+            add_dependencies(botzone_tests judger einstein_botzone)
+            add_test(NAME botzone_judger COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/judger_match.py"
+                --build-dir "$<TARGET_FILE_DIR:judger>" --check)
+        endif()
+    endif()
 endif()

@@ -97,6 +97,7 @@ std::vector<Move> generateLegalMoves(const GameState& game) {
     const int step = (game.turn == Color::Red ? 1 : -1);
     const Position directions[] = {{step, 0}, {0, step}, {step, step}};
     std::vector<Move> moves;
+    moves.reserve(candidates.size() * 3);
 
     for (int y = 0; y < boardSize; y++) {
         for (int x = 0; x < boardSize; x++) {
@@ -105,9 +106,10 @@ std::vector<Move> generateLegalMoves(const GameState& game) {
             if (std::find(candidates.begin(), candidates.end(), piece->number) == candidates.end()) continue;
 
             for (const Position& direction : directions) {
-                const Move move{{x, y}, {x + direction.x, y + direction.y}};
-                if (!validateMove(game, move)) {
-                    moves.push_back(move);
+                const int nx = x + direction.x;
+                const int ny = y + direction.y;
+                if (0 <= nx && nx < boardSize && 0 <= ny && ny < boardSize) {
+                    moves.push_back(Move{{x, y}, {nx, ny}});
                 }
             }
         }

@@ -60,6 +60,7 @@ AiTurnResult playAiTurn(Session& session, const std::function<int()>& nextRoll,
     }
 
     const GameState& game = *session.game;
+    const auto candidates = getSelectablePieces(game.board, game.turn, *dice);
     const auto move = chooseAiMove(game, session.difficulty);
     if (!move) {
         return std::string("The computer found no legal move.");
@@ -74,7 +75,7 @@ AiTurnResult playAiTurn(Session& session, const std::function<int()>& nextRoll,
     const Piece movedPiece = *game.board[move->from.y][move->from.x];
     session.game = applied.next;
     session.selectedPiece.reset();
-    return AiTurnApplied{*dice, movedPiece, *move, applied};
+    return AiTurnApplied{*dice, movedPiece, *move, applied, candidates};
 }
 
 }  // namespace einstein
