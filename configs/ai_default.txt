@@ -1,7 +1,12 @@
-# Planned Greedy baseline. The config loader is a later milestone.
-strategy=Greedy
-fastest_progress=0.40
-mean_progress=0.15
-material=0.10
-win_chance=0.35
-turn=0.00
+rule_version=course_v1
+feature_version=2
+strategy=Expectiminimax
+expected_progress=0.45
+threat=0.25
+win_in_one=0.30
+material=0.00
+scale=1.60
+noise=0.00
+max_depth=8
+max_nodes=0
+time_limit_ms=300

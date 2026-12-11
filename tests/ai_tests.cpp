@@ -4,7 +4,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 
@@ -13,6 +16,173 @@ using namespace einstein;
 
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
+}
+
+void testNormalizeWeights() {
+    EvaluationWeights weights{2.0, 1.0, 1.0, -1.0, 1.6};
+    require(!normalizeWeights(weights), "Valid weights should normalize");
+    require(std::abs(weights.expectedProgress - 0.4) < 1e-12 &&
+            std::abs(weights.threat - 0.2) < 1e-12 &&
+            std::abs(weights.winInOne - 0.2) < 1e-12 &&
+            std::abs(weights.material + 0.2) < 1e-12 && weights.scale == 1.6,
+            "Normalization should preserve signs and scale");
+
+    EvaluationWeights zero{0, 0, 0, 0, 1.6};
+    require(normalizeWeights(zero).has_value(), "Reject all-zero weights");
+    require(zero.expectedProgress == 0 && zero.threat == 0 && zero.winInOne == 0 &&
+            zero.material == 0 && zero.scale == 1.6, "Failed normalization changed zero weights");
+
+    for (double invalid : {std::numeric_limits<double>::infinity(),
+                           std::numeric_limits<double>::quiet_NaN()}) {
+        EvaluationWeights bad{2, 1, 1, invalid, 1.6};
+        require(normalizeWeights(bad).has_value(), "Reject non-finite weights");
+        require(bad.expectedProgress == 2 && bad.threat == 1 && bad.winInOne == 1 &&
+                (bad.material == invalid || (std::isnan(bad.material) && std::isnan(invalid))) &&
+                bad.scale == 1.6, "Failed normalization changed non-finite input");
+    }
+}
+
+struct ConfigTestDirectory {
+    std::filesystem::path path;
+    ConfigTestDirectory() {
+        const auto base = std::filesystem::temp_directory_path();
+        for (unsigned i = 0; ; ++i) {
+            path = base / ("einstein-ai-config-tests-" + std::to_string(i));
+            if (std::filesystem::create_directory(path)) break;
+        }
+    }
+    ~ConfigTestDirectory() {
+        std::error_code ignored;
+        std::filesystem::remove_all(path, ignored);
+    }
+};
+
+void testAiConfigFiles() {
+    ConfigTestDirectory temp;
+    const auto path = (temp.path / "candidate.txt").string();
+    AiConfig config{};
+    config.weights = {0.43, 0.27, 0.31, -0.12345678901234567, 1.85};
+    config.noise = 0.025;
+    config.budget = {6, 12345, std::chrono::milliseconds{217}};
+    for (auto strategy : {AiStrategy::RandomLegal, AiStrategy::Greedy,
+                          AiStrategy::Expectiminimax, AiStrategy::IterativeExpectiminimax}) {
+        config.strategy = strategy;
+        require(!saveAiConfig(path, config), "Saving a valid AI config failed");
+        const auto loaded = loadAiConfig(path);
+        const auto* result = std::get_if<AiConfig>(&loaded);
+        require(result && result->strategy == strategy, "Strategy did not round-trip");
+        const auto& w = result->weights;
+        require(w.expectedProgress == config.weights.expectedProgress &&
+                w.threat == config.weights.threat && w.winInOne == config.weights.winInOne &&
+                w.material == config.weights.material && w.scale == config.weights.scale &&
+                result->noise == config.noise, "AI config lost precision or changed weights");
+        require(result->budget.maxDepth == config.budget.maxDepth &&
+                result->budget.maxNodes == config.budget.maxNodes &&
+                result->budget.timeLimit == config.budget.timeLimit, "Search budget did not round-trip");
+    }
+
+    const auto readSavedText = [&]() {
+        std::ifstream in(path, std::ios::binary);
+        require(in.is_open(), "Expected saved config to exist");
+        return std::string(std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{});
+    };
+    const std::string validText = readSavedText();
+    const auto checkRejectedSave = [&](const AiConfig& bad) {
+        require(saveAiConfig(path, bad).has_value(), "Invalid config was saved");
+        require(readSavedText() == validText, "Rejected save changed the file");
+    };
+    auto bad = config;
+    bad.noise = -0.1;
+    checkRejectedSave(bad);
+    for (double badScale : {0.0, -1.6, std::numeric_limits<double>::infinity()}) {
+        bad = config;
+        bad.weights.scale = badScale;
+        checkRejectedSave(bad);
+    }
+    bad = config;
+    bad.budget.timeLimit = std::chrono::milliseconds{-1};
+    checkRejectedSave(bad);
+    require(saveAiConfig(temp.path.string(), config).has_value(), "Saving to a directory should fail");
+
+    const auto writeTextAndLoad = [&](const std::string& text) {
+        std::ofstream out(path);
+        out << text;
+        out.close();
+        require(static_cast<bool>(out), "Could not write test config fixture");
+        return loadAiConfig(path);
+    };
+
+    const auto replaceLineAndReject = [&](const std::string& prefix,
+                                          const std::string& replacement,
+                                          const std::string& expectedToken) {
+        const auto start = validText.find(prefix);
+        require(start != std::string::npos, "Missing expected key in saved config");
+        const auto end = validText.find('\n', start);
+        require(end != std::string::npos, "Expected newline-terminated key line");
+        auto text = validText;
+        text.replace(start, end - start + 1, replacement);
+        const auto result = writeTextAndLoad("# fixture\n\n" + text);
+        const auto* error = std::get_if<std::string>(&result);
+        require(error && error->find(expectedToken) != std::string::npos,
+                "Malformed config error did not identify the bad field");
+        if (!replacement.empty()) {
+            auto line = 3 + std::count(validText.begin(), validText.begin() + start, '\n');
+            if (replacement.find('\n') != replacement.size() - 1) ++line; // duplicate key
+            require(error->find(path + ":" + std::to_string(line) + ":") == 0,
+                    "Malformed config error did not identify the source line");
+        }
+    };
+
+    replaceLineAndReject("max_nodes=", "", "max_nodes");
+    replaceLineAndReject("max_nodes=", "max_nodes=1\nmax_nodes=2\n", "max_nodes");
+    replaceLineAndReject("max_nodes=", "max_nodes=-1\n", "max_nodes");
+    replaceLineAndReject("max_nodes=", "max_nodes=2oops\n", "max_nodes");
+    replaceLineAndReject("rule_version=", "rule_version=course_v2\n", "rule_version");
+    replaceLineAndReject("feature_version=", "feature_version=1\n", "feature_version");
+    replaceLineAndReject("strategy=", "strategy=Minimax\n", "strategy");
+    for (const char* badScaleLine : {"scale=0.0\n", "scale=-1.6\n", "scale=inf\n"}) {
+        replaceLineAndReject("scale=", badScaleLine, "scale");
+    }
+    {
+        const auto result = writeTextAndLoad(validText + "turn=0.0\n");
+        const auto* error = std::get_if<std::string>(&result);
+        require(error && error->find("unknown key") != std::string::npos,
+                "Config loader should reject unknown keys");
+    }
+
+    // Comments, blank lines, and surrounding whitespace must load without altering values.
+    {
+        auto formatted = std::string("# comment line\n\n  ") + validText;
+        const auto pos = formatted.find("strategy=");
+        formatted.replace(pos, std::string("strategy=").size(), "  strategy = ");
+        const auto loaded = writeTextAndLoad(formatted);
+        const auto* ok = std::get_if<AiConfig>(&loaded);
+        require(ok && ok->strategy == config.strategy &&
+                ok->weights.scale == config.weights.scale &&
+                ok->budget.timeLimit == config.budget.timeLimit,
+                "Loader should ignore comments/blank lines and trim whitespace");
+    }
+
+    // Verify the repository default config file itself loads with the documented v2 baseline.
+    {
+        auto defaultPath = std::filesystem::path(__FILE__).parent_path().parent_path() / "configs" / "ai_default.txt";
+        if (!std::filesystem::exists(defaultPath)) {
+            defaultPath = std::filesystem::path("configs") / "ai_default.txt";
+        }
+        const auto loaded = loadAiConfig(defaultPath.string());
+        const auto* ok = std::get_if<AiConfig>(&loaded);
+        require(ok && ok->strategy == AiStrategy::Expectiminimax &&
+                ok->weights.expectedProgress == 0.45 &&
+                ok->weights.threat == 0.25 &&
+                ok->weights.winInOne == 0.30 &&
+                ok->weights.material == 0.00 &&
+                ok->weights.scale == 1.60 &&
+                ok->noise == 0.00 &&
+                ok->budget.maxDepth == 8 &&
+                ok->budget.maxNodes == 0 &&
+                ok->budget.timeLimit == std::chrono::milliseconds{300},
+                "Repository configs/ai_default.txt failed to match expected v2 baseline");
+    }
 }
 
 void testBotzoneAiConfig() {
@@ -290,6 +460,8 @@ void testHardDepthAndFallback() {
 int main() {
     using namespace einstein;
     try {
+        testNormalizeWeights();
+        testAiConfigFiles();
         testBotzoneAiConfig();
         testAiLayoutSelection();
         testEvaluation();

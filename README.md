@@ -1,6 +1,6 @@
 # 爱因斯坦棋开发环境
 
-在项目根目录运行以下 Bash 命令。当前提供 C++17 环境检查、初始棋盘预览和模块测试。每个文件已有的接口、下一步要实现的方法与调用方见[逐文件开发清单](outline.md#34-逐文件开发清单)。
+在项目根目录运行以下 Bash 命令。项目已打通完整本地人机对弈（含三档难度选择、存读档）与 Botzone 双阶段对战适配。每个模块的接口、算法设计流程与最新进度见[项目总览规划](outline.md#2-模块化架构与开发进度)。
 
 ## 课程棋规
 
@@ -11,7 +11,7 @@
 - 红方向右、下或右下走一格，蓝方向左、上或左上走一格。落点有子必吃，包括己方棋子。
 - 到达对方角点或吃掉对方最后一子即胜。进入对方其余五个出发格时，仍按普通移动和吃子判定。
 
-本地输入使用 1～5 的 `(列,行)`，Botzone 使用 0～4 的 `[行,列]`。比赛协议以 PDF 第 3 节和 [judger.cpp](judger.cpp) 为参考，坐标换算示例见 [开发规划第 8 节](outline.md#8-botzone-接口预留)。
+本地输入使用 1～5 的 `(列,行)`，Botzone 使用 0～4 的 `[行,列]`。比赛协议以 PDF 第 3 节和 [judger.cpp](judger.cpp) 为参考，接入与联调流程见[开发规划第 5 节](outline.md#5-botzone-接入裁判联调与上线流程)及 [Botzone 详细规划](docs/botzone_plan.md)。
 
 ## 系统工具链
 
@@ -30,7 +30,7 @@ sudo apt install build-essential cmake ninja-build gdb git libjsoncpp-dev
 
 1. 按 **Ctrl+Shift+B** 执行默认的 **CMake: Build Debug**。它先用 Ninja 配置 `build/debug`，生成覆盖 CLI、测试、训练、Botzone 及课程裁判源码的 `compile_commands.json`，再编译项目。
 2. 若出现 **Configure IntelliSense**，列表显示编译数据库时选择 `build/debug/compile_commands.json`，显示编译器时选择 **GCC/G++（/usr/bin/g++）**。工作区配置名称是 **WSL GCC Debug**。
-3. 在“运行和调试”里选择 **Einstein CLI (WSL Debug)**，按 **F5** 构建并启动；要单步查看，在 `apps/cli_main.cpp` 的 `main` 内点击行号左侧设置断点。直接运行可按 **Ctrl+F5**。程序打印初始棋盘后会退出。
+3. 在“运行和调试”里选择 **Einstein CLI (WSL Debug)**，按 **F5** 构建并启动；要单步查看，在 `apps/cli_main.cpp` 的 `main` 内点击行号左侧设置断点。直接运行可按 **Ctrl+F5** 进入本地人机对弈主菜单。
 
 如果构建成功后仍有红线，打开报错的 `.cpp`，按 **Ctrl+Shift+P** 执行 **C/C++: Log Diagnostics**，核对编译器和数据库路径。确认处于 WSL 窗口后可执行 **Developer: Reload Window** 重新加载配置。
 
@@ -44,7 +44,7 @@ ctest --test-dir build/debug --output-on-failure --no-tests=error
 ./build/debug/einstein_cli
 ```
 
-程序预期输出 `C++17 ready: 6`，CTest 应显示五项测试通过；CLI 会打印带坐标的 5×5 棋盘。训练与 Botzone 可选目标的命令见[构建说明](outline.md#5-cmake-构建与模块链接)。验证 Release 时使用独立构建目录。
+程序预期输出 `C++17 ready: 6`，CTest 应显示六项核心测试通过；`./build/debug/einstein_cli` 启动交互式主菜单。训练与 Botzone 可选目标的命令见[开发规划第 6.2 节](outline.md#62-自动化测试与构建命令)。验证 Release 时使用独立构建目录。
 
 ```bash
 cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release

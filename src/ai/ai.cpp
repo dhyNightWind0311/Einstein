@@ -5,6 +5,16 @@
 #include <cmath>
 #include <limits>
 #include <utility>
+#include <iomanip>
+
+#include <charconv>
+#include <fstream>
+#include <locale>
+#include <map>
+#include <sstream>
+#include <string_view>
+#include <system_error>
+#include <iterator>
 
 
 namespace einstein {
@@ -172,6 +182,61 @@ std::optional<double> searchValue(const GameState& game,
     return best;
 }
 
+std::string trimConfigText(const std::string& text) {
+    const auto first = text.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return {};
+    const auto last = text.find_last_not_of(" \t\r\n");
+    return text.substr(first, last - first + 1);
+}
+
+std::optional<double> parseFiniteDouble(const std::string& text) {
+    std::istringstream input(text);
+    input.imbue(std::locale::classic());
+    double value = 0.0;
+    if (!(input >> value)) {
+        return std::nullopt;
+    }
+    if (input.peek() != std::char_traits<char>::eof()) {
+        return std::nullopt;
+    }
+    if (!std::isfinite(value)) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+template <typename Int>
+std::optional<Int> parseNonnegativeInteger(const std::string& text) {
+    if (text.empty() || text.front() == '-') {
+        return std::nullopt;
+    }
+
+    Int value{};
+    const char* first = text.data();
+    const char* last = first + text.size();
+    const auto [end, error] = std::from_chars(first, last, value);
+
+    if (error != std::errc{} || end != last) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+std::string_view configStrategyName(AiStrategy strategy) {
+    switch (strategy) {
+        case AiStrategy::RandomLegal:
+            return "RandomLegal";
+        case AiStrategy::Greedy:
+            return "Greedy";
+        case AiStrategy::Expectiminimax:
+            return "Expectiminimax";
+        case AiStrategy::IterativeExpectiminimax:
+            return "IterativeExpectiminimax";
+    }
+    return {};
+}
+
+
 } // namespace
 
 
@@ -274,6 +339,208 @@ HardSearchResult searchHardMove(const GameState& game, const AiConfig& config, s
     return answer;
 }
 
+AiConfigResult loadAiConfig(const std::string& path) {
+    std::ifstream input(path);
+    if (!input.is_open()) {
+        return path + ": cannot open AI config";
+    }
+
+    const std::string_view requiredKeys[] = {
+        "rule_version", "feature_version", "strategy",
+        "expected_progress", "threat", "win_in_one", "material",
+        "scale", "noise", "max_depth", "max_nodes", "time_limit_ms"
+    };
+    struct ConfigField {
+        std::string value;
+        std::size_t line;
+    };
+    std::map<std::string, ConfigField> fields;
+    std::string line;
+    std::size_t lineNumber = 0;
+
+    while (std::getline(input, line)) {
+        ++lineNumber;
+        line = trimConfigText(line);
+        if (line.empty() || line.front() == '#') {
+            continue;
+        }
+
+        const std::string location = path + ":" + std::to_string(lineNumber);
+        const auto equal = line.find('=');
+        if (equal == std::string::npos) {
+            return location + ": expected key=value";
+        }
+
+        const std::string key = trimConfigText(line.substr(0, equal));
+        const std::string value = trimConfigText(line.substr(equal + 1));
+        if (key.empty() || value.empty()) {
+            return location + ": key and value must both be present";
+        }
+
+        const auto found = std::find(std::begin(requiredKeys),
+                                    std::end(requiredKeys), key);
+        if (found == std::end(requiredKeys)) {
+            return location + ": unknown key '" + key + "'";
+        }
+        if (!fields.emplace(key, ConfigField{value, lineNumber}).second) {
+            return location + ": duplicate key '" + key + "'";
+        }
+    }
+    if (input.bad()) {
+        return path + ": error while reading AI config";
+    }
+    for (const auto key : requiredKeys) {
+        const std::string name(key);
+        if (fields.find(name) == fields.end()) {
+            return path + ": missing key '" + name + "'";
+        }
+    }
+    const auto locationOf = [&](const char* key) {
+        return path + ":" + std::to_string(fields.at(key).line);
+    };
+    if (fields.at("rule_version").value != "course_v1") {
+        return locationOf("rule_version") + ": rule_version must be course_v1";
+    }
+    if (fields.at("feature_version").value != "2") {
+        return locationOf("feature_version") + ": feature_version must be 2";
+    }
+
+    AiConfig config{};
+    const std::string& strategy = fields.at("strategy").value;
+    if (strategy == "RandomLegal") {
+        config.strategy = AiStrategy::RandomLegal;
+    } else if (strategy == "Greedy") {
+        config.strategy = AiStrategy::Greedy;
+    } else if (strategy == "Expectiminimax") {
+        config.strategy = AiStrategy::Expectiminimax;
+    } else if (strategy == "IterativeExpectiminimax") {
+        config.strategy = AiStrategy::IterativeExpectiminimax;
+    } else {
+        return locationOf("strategy") + ": unknown strategy '" + strategy + "'";
+    }
+
+    struct DoubleField {
+        const char* key;
+        double* destination;
+    };
+
+    const DoubleField doubleFields[] = {
+        {"expected_progress", &config.weights.expectedProgress},
+        {"threat",            &config.weights.threat},
+        {"win_in_one",        &config.weights.winInOne},
+        {"material",          &config.weights.material},
+        {"scale",             &config.weights.scale},
+        {"noise",             &config.noise}
+    };
+
+    for (const auto& field : doubleFields) {
+        const auto value = parseFiniteDouble(fields.at(field.key).value);
+        if (!value) {
+            return locationOf(field.key) + ": '" + field.key + "' must be a finite number";
+        }
+        *field.destination = *value;
+    }
+    if (config.weights.scale <= 0.0) {
+        return locationOf("scale") + ": scale must be positive";
+    }
+    if (config.noise < 0.0) {
+        return locationOf("noise") + ": noise must be nonnegative";
+    }
+
+    const auto depth = parseNonnegativeInteger<int>(fields.at("max_depth").value);
+    if (!depth) {
+        return locationOf("max_depth") + ": max_depth must be a nonnegative integer in range";
+    }
+
+    const auto nodes = parseNonnegativeInteger<std::size_t>(fields.at("max_nodes").value);
+    if (!nodes) {
+        return locationOf("max_nodes") + ": max_nodes must be a nonnegative integer in range";
+    }
+
+    using Milliseconds = std::chrono::milliseconds;
+    const auto timeMs = parseNonnegativeInteger<Milliseconds::rep>(fields.at("time_limit_ms").value);
+    if (!timeMs) {
+        return locationOf("time_limit_ms") + ": time_limit_ms must be a nonnegative integer in range";
+    }
+
+    config.budget.maxDepth = *depth;
+    config.budget.maxNodes = *nodes;
+    config.budget.timeLimit = Milliseconds{*timeMs};
+    return config;
+}
+
+std::optional<std::string> normalizeWeights(EvaluationWeights& weights) {
+    const double sum =
+        std::abs(weights.expectedProgress) +
+        std::abs(weights.threat) +
+        std::abs(weights.winInOne) +
+        std::abs(weights.material);
+
+    if (!std::isfinite(sum)) {
+        return std::string{"Cannot normalize weights: non-finite absolute sum"};
+    }
+    if (sum == 0.0) {
+        return std::string{"Cannot normalize weights: all four weights are zero"};
+    }
+
+    weights.expectedProgress /= sum;
+    weights.threat /= sum;
+    weights.winInOne /= sum;
+    weights.material /= sum;
+    return std::nullopt;
+}
+
+std::optional<std::string> saveAiConfig(const std::string& path, const AiConfig& config) {
+    const std::string_view strategy = configStrategyName(config.strategy);
+    if (strategy.empty()) {
+        return path + ": unknown AI strategy";
+    }
+    const EvaluationWeights& weights = config.weights;
+    if (!std::isfinite(weights.expectedProgress) ||
+        !std::isfinite(weights.threat) ||
+        !std::isfinite(weights.winInOne) ||
+        !std::isfinite(weights.material) ||
+        !std::isfinite(weights.scale)) {
+        return path + ": weights and scale must be finite";
+    }
+    if (weights.scale <= 0.0) {
+        return path + ": scale must be positive";
+    }
+    if (!std::isfinite(config.noise) || config.noise < 0.0) {
+        return path + ": noise must be finite and nonnegative";
+    }
+    if (config.budget.maxDepth < 0) {
+        return path + ": max_depth must be nonnegative";
+    }
+    if (config.budget.timeLimit.count() < 0) {
+        return path + ": time_limit_ms must be nonnegative";
+    }
+
+    std::ofstream output(path);
+    if (!output.is_open()) {
+        return path + ": cannot open AI config for writing";
+    }
+    output.imbue(std::locale::classic());
+    output << std::setprecision(std::numeric_limits<double>::max_digits10);
+    output << "rule_version=course_v1\n"
+           << "feature_version=2\n"
+           << "strategy="          << strategy                        << '\n'
+           << "expected_progress=" << weights.expectedProgress        << '\n'
+           << "threat="            << weights.threat                  << '\n'
+           << "win_in_one="        << weights.winInOne                << '\n'
+           << "material="          << weights.material                << '\n'
+           << "scale="             << weights.scale                   << '\n'
+           << "noise="             << config.noise                    << '\n'
+           << "max_depth="         << config.budget.maxDepth          << '\n'
+           << "max_nodes="         << config.budget.maxNodes          << '\n'
+           << "time_limit_ms="     << config.budget.timeLimit.count() << '\n';
+    output.close();
+    if (!output) {
+        return path + ": failed to write complete AI config";
+    }
+    return std::nullopt;
+}
+
 AiConfig makeAiConfig(Difficulty difficulty) {
     AiConfig config;
     switch (difficulty) {
@@ -292,10 +559,10 @@ AiConfig makeAiConfig(Difficulty difficulty) {
 
 AiConfig makeBotzoneAiConfig() {
     AiConfig config = makeAiConfig(Difficulty::Hard);
+    config.weights = EvaluationWeights{0.45, 0.25, 0.30, 0.00, 1.60};
+    config.noise = 0.0;
     config.budget.maxDepth = 10;
     config.budget.maxNodes = 0;
-    // Botzone enforces 1s/256MB per normal run (2s only on the first turn, which is layout here),
-    // so cap search at 600ms to leave safety margin for startup, JSON I/O, and jitter.
     config.budget.timeLimit = std::chrono::milliseconds{600};
     return config;
 }

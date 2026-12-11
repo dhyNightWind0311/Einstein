@@ -68,6 +68,12 @@ if(EINSTEIN_BUILD_TRAINING)
 
     add_executable(einstein_tune apps/tune_main.cpp)
     target_link_libraries(einstein_tune PRIVATE einstein_sim)
+
+    if(BUILD_TESTING)
+        add_executable(simulation_tests tests/simulation_tests.cpp)
+        target_link_libraries(simulation_tests PRIVATE einstein_sim)
+        add_test(NAME simulation COMMAND simulation_tests "${CMAKE_CURRENT_SOURCE_DIR}/configs/experiments")
+    endif()
 endif()
 
 if(EINSTEIN_BUILD_BOTZONE)

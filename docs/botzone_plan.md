@@ -57,7 +57,7 @@
 2. **新增 `Layout chooseAiLayout(Difficulty difficulty, std::mt19937& engine)`**：
    - 供本地控制台与 Botzone 共同复用：
      - `Easy` / `Normal`：调用 `sampleLayout(engine)` 随机布阵；
-     - `Hard` / Botzone：在 [training_plan.md](training_plan.md) 第 6.3 节筛出 Top 布阵池之前，先返回一个合法且几何均衡的初始排列（例如把中大号子放在 `[1,1]` / `[0,2]` / `[2,0]` 的预设布局）；待优势布阵池筛出后直接从 Top 3～5 模板中等概率抽取。
+     - `Hard` / Botzone：在 [training_plan.md](training_plan.md) 第 7.3 节筛出 Top 布阵池之前，先返回一个合法且几何均衡的初始排列（例如把中大号子放在 `[1,1]` / `[0,2]` / `[2,0]` 的预设布局）；待优势布阵池筛出后直接从 Top 3～5 模板中等概率抽取。
 
 ### 3.2 完善 `adapters/botzone/protocol.cpp`
 
@@ -90,7 +90,7 @@
 ### 4.1 增补静态请求样例（`tests/fixtures/`）
 
 除现有的 [botzone_layout.json](../tests/fixtures/botzone_layout.json) 外，新增至少三份样例：
-1. `tests/fixtures/botzone_move_red_first.json`（即 [outline.md §8.3](../outline.md#L630-L636) 的标准首步样例，`color=0, dice=2`）；
+1. [botzone_move_red_first.json](../tests/fixtures/botzone_move_red_first.json)（即按 [einstein.pdf](../einstein.pdf) 第 3 节构造的标准首步样例，`color=0, dice=2`）；
 2. `tests/fixtures/botzone_move_blue_split.json`（蓝方缺同号 `dice=4`，场上有 `B1, B3, B6`，验证只移动 `B3` 或 `B6` 且方向为左/上/左上）；
 3. `tests/fixtures/botzone_move_win_in_one.json`（红方有棋子在 `[3,3]`，`dice` 命中该子，验证必直接进 `[4,4]` 获胜）；
 4. `tests/fixtures/botzone_move_blue_win_in_one.json`（蓝方从 `[1,1]` 一步进 `[0,0]` 获胜）。
@@ -139,7 +139,7 @@ ctest --test-dir build/bot --output-on-failure --no-tests=error
 | 验收类别 | 测试场景 | 通过标准 |
 | --- | --- | --- |
 | **布阵协议兼容** | ① `layout` 数组 vs `{"code":0}`（升序）与 `{"code":719}`（降序）；② 注入重复/越界布局；③ 双方同时非法布局 | ① 棋盘一致；② 单方非法判负；③ 双方非法 `display.winner == 2` |
-| **固定骰子与选子** | 按 [outline.md §8.4](../outline.md#L648-L653) 验证红方首步与蓝方缺同号二选一 | 仅选择合法候选编号且移动方向完全正确 |
+| **固定骰子与选子** | 按 [einstein.pdf](../einstein.pdf) 第 3 节与 [outline.md §5](../outline.md#5-botzone-接入裁判联调与上线流程) 验证红方首步与蓝方缺同号二选一 | 仅选择合法候选编号且移动方向完全正确 |
 | **负面裁决验证** | 故意向 `judger` 注入非 JSON 字符串、越界走法、后退走法 | `judger` 正确终止并返回 `INVALID_INPUT` 或 `INVALIDMOVE` 判行动方负 |
 | **批量自博弈压测** | 连续运行 **50～100 盘** `einstein_botzone` vs `einstein_botzone` | **0 次超时、0 次 `INVALIDMOVE`、0 次崩溃**；统计单步 `P95`/`P99`/`Max` 耗时确信远低于平台限制 |
 
@@ -171,5 +171,5 @@ Botzone 线上通常以**单源码文件**编译提交（不支持多目录 CMak
 ### 6.3 参赛、数据留存与持续迭代
 
 1. 上传后先打一轮排名赛/测试对局，确认排名与稳定完赛；
-2. 结合 [training_plan.md](training_plan.md) 第六节（Stage 4）：优先完成热路径零堆分配提速、深层权重调参及优势布阵池筛选，更新 `botzone_submit.cpp` 重新提交刷高胜率；
+2. 结合 [training_plan.md](training_plan.md) 第七节（阶段 4）：优先完成热路径零堆分配提速、深层权重调参及优势布阵池筛选，更新 `botzone_submit.cpp` 重新提交刷高胜率；
 3. 按 [rules.docx](../rules.docx) 三、3 要求保存最终参赛源码、Bot ID/名称信息及 Botzone 有效对局记录（含关键败局复盘用例补入 [tests/ai_tests.cpp](../tests/ai_tests.cpp)），一并整理进 [docs/report.md](report.md) 随大作业提交。

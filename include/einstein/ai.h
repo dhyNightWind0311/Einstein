@@ -7,6 +7,9 @@
 #include <vector>
 #include <chrono>
 #include <cstddef>
+#include <string>
+#include <variant>
+#include <optional>
 
 
 namespace einstein {
@@ -33,6 +36,12 @@ struct AiConfig {
     double noise = 0.0;
     SearchBudget budget{};
 };
+
+using AiConfigResult = std::variant<AiConfig, std::string>;
+
+AiConfigResult loadAiConfig(const std::string& path);
+std::optional<std::string> saveAiConfig(const std::string& path, const AiConfig& config);
+std::optional<std::string> normalizeWeights(EvaluationWeights& weights);
 
 struct HardSearchResult {
     std::optional<Move> move;

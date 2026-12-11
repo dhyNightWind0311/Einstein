@@ -2,9 +2,7 @@
 #include "einstein/rules.h"
 #include "einstein/ai.h"
 
-#ifdef _BOTZONE_ONLINE
-#include "jsoncpp/json.h"
-#elif __has_include("jsoncpp/json.h")
+#if defined(_BOTZONE_ONLINE) || __has_include("jsoncpp/json.h")
 #include "jsoncpp/json.h"
 #else
 #include <json/json.h>
@@ -23,31 +21,17 @@ namespace einstein::botzone {
 namespace {
 
 bool parseJsonObject(const std::string& text, Json::Value& out) {
-#ifdef _BOTZONE_ONLINE
-    Json::Reader reader;
-    return reader.parse(text, out, false) && out.isObject();
-#else
     Json::CharReaderBuilder reader;
     reader["failIfExtra"] = true;
     std::istringstream message(text);
     std::string reason;
     return Json::parseFromStream(reader, message, &out, &reason) && out.isObject();
-#endif
 }
 
 std::string writeCompactJson(const Json::Value& value) {
-#ifdef _BOTZONE_ONLINE
-    Json::FastWriter writer;
-    std::string text = writer.write(value);
-    while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) {
-        text.pop_back();
-    }
-    return text;
-#else
     Json::StreamWriterBuilder writer;
     writer["indentation"] = "";
     return Json::writeString(writer, value);
-#endif
 }
 
 std::optional<int> readJsonInt(const Json::Value& value) {

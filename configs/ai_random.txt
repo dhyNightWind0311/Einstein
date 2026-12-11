@@ -1,0 +1,12 @@
+rule_version=course_v1
+feature_version=2
+strategy=RandomLegal
+expected_progress=0.45
+threat=0.25
+win_in_one=0.30
+material=0.00
+scale=1.60
+noise=0.00
+max_depth=8
+max_nodes=0
+time_limit_ms=300
